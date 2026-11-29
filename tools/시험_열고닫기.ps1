@@ -94,9 +94,12 @@ if ($명령 -eq '반코드') {
 # 통합 점수표를 다시 만들고, 지난번 올린 것과 다르면(또는 -강제) 시트에 올린다. 이름이 든 HTML은 시트(비공개)에만 올린다.
 function Publish-Board([string]$sdir, [string]$py, [switch]$강제) {
   $hashFile = Join-Path $sdir 'CBT_공개점수표_상태.txt'
-  $out = & $py -I (Join-Path $sdir '통합점수표_만들기.py') 2>&1 | Out-String
+  # 선생님용 통합본(모의고사+CBT)도 새로 만들고, 학생에게는 공개용(CBT만, 번호 없이 이름 가나다순)을 올린다
+  $null = & $py -I (Join-Path $sdir '통합점수표_만들기.py') 2>&1
+  $pub = Join-Path $sdir 'CBT_공개점수표.html'
+  $out = & $py -I (Join-Path $sdir '통합점수표_만들기.py') --public $pub 2>&1 | Out-String
   if ($LASTEXITCODE -ne 0) { return "공개 점수표 만들기 실패: $($out.Trim())" }
-  $html = [IO.File]::ReadAllText((Join-Path $sdir '산기_통합점수표.html'), $utf8)
+  $html = [IO.File]::ReadAllText($pub, $utf8)
   $sha = [Security.Cryptography.SHA256]::Create()
   $h = -join ($sha.ComputeHash($utf8.GetBytes($html)) | ForEach-Object { $_.ToString('x2') })
   if (-not $강제 -and (Test-Path $hashFile) -and ((Get-Content $hashFile -Raw).Trim() -eq $h)) { return '' }
