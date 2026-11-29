@@ -24,7 +24,10 @@
  *            '맞음으로 표시'를 누르면 사유 칸이 '인정 답안 제안: (학생 답)'인 줄이 들어간다(학번·이름 없음).
  */
 
-const T_SET = '설정', T_RES = '결과', T_REC = '기록표용', T_REP = '신고';
+const T_SET = '설정', T_RES = '결과', T_REC = '기록표용', T_REP = '신고', T_BOARD = '공개점수표';
+// 공개 점수표: 학교 PC가 통합 점수표 HTML을 올리고(auto board_put), 학생은 반 코드로 앱에서 본다(kind:"board").
+// HTML은 칸 하나에 다 안 들어가므로 BOARD_CHUNK 글자씩 A열에 나눠 둔다(수식으로 읽히지 않게 앞에 'x'를 붙임).
+const BOARD_CHUNK = 40000, BOARD_FAIL_LIMIT = 30;
 const HEAD = {
   [T_RES]: ['회차', '이름', '점수', '탭 이탈', '상태', '제출 시각', '브라우저', '제출 번호', '문항 채점', '원래 점수', '맞음 처리 문항', '고침 순번'],
   [T_REC]: ['이름', '점수'],
@@ -126,6 +129,7 @@ function doPost(e) {
       else if (d.kind === 'suggest') r = suggest_(ss, d);
       else if (d.kind === 'fix') r = fix_(ss, d);
       else if (d.kind === 'missing') r = missing_(ss, d);
+      else if (d.kind === 'board') r = board_(ss, d);
       else if (d.kind === 'admin') r = admin_(ss, d);
       else if (d.kind === 'auto') r = auto_(ss, d);
       else r = { ok: false, error: 'kind' };
@@ -347,6 +351,13 @@ function auto_(ss, d) {
     st.getRange('B2').setValue('닫힘');
   } else if (a === 'schedule_on' || a === 'schedule_off') {
     PropertiesService.getScriptProperties().setProperty('AUTO_SCHEDULE', a === 'schedule_on' ? 'on' : 'off');
+  } else if (a === 'board_put') {
+    return boardPut_(ss, d);
+  } else if (a === 'board_code') {
+    const c = String(d.code || '').trim();
+    if (!/^\d{4,8}$/.test(c)) return { ok: false, error: 'code' };
+    PropertiesService.getScriptProperties().setProperty('BOARD_CODE', c);
+    return { ok: true };
   } else if (a === 'rounds' || a === 'results') {
     return autoResults_(ss, a, String(d.round || '').trim());
   } else if (a !== 'status') return { ok: false, error: 'action' };
@@ -387,6 +398,33 @@ function autoResults_(ss, a, want) {
   });
   const rounds = Object.keys(map).map(k => ({ round: k, count: map[k].count, sig: map[k].count + ':' + map[k].sum, date: map[k].date }));
   return { ok: true, open: cfg.open ? cfg.round : '', rounds: rounds };
+}
+
+/* ---------- 공개 점수표 ---------- */
+function boardPut_(ss, d) {
+  const html = String(d.html || '');
+  if (!html || html.length > 2000000) return { ok: false, error: 'html' };
+  const sh = tab_(ss, T_BOARD);
+  sh.clearContents();
+  const parts = [];
+  for (let i = 0; i < html.length; i += BOARD_CHUNK) parts.push(['x' + html.slice(i, i + BOARD_CHUNK)]);
+  sh.getRange(1, 1, parts.length, 1).setValues(parts);
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('BOARD_N', String(parts.length));
+  props.setProperty('BOARD_AT', new Date().toISOString());
+  return { ok: true, parts: parts.length, code: !!props.getProperty('BOARD_CODE') };
+}
+// 학생이 반 코드를 넣으면 점수표 HTML을 돌려준다. 코드를 10분에 30번 넘게 틀리면 10분 동안 막는다.
+function board_(ss, d) {
+  const props = PropertiesService.getScriptProperties(), code = props.getProperty('BOARD_CODE') || '';
+  const cache = CacheService.getScriptCache(), fails = Number(cache.get('boardfail') || 0);
+  if (!code) return { ok: false, error: 'nocode' };
+  if (fails >= BOARD_FAIL_LIMIT) return { ok: false, error: 'locked' };
+  if (String(d.code || '').trim() !== code) { cache.put('boardfail', String(fails + 1), 600); return { ok: false, error: 'code' }; }
+  const n = Number(props.getProperty('BOARD_N') || 0);
+  if (!n) return { ok: false, error: 'empty' };
+  const html = tab_(ss, T_BOARD).getRange(1, 1, n, 1).getValues().map(r => String(r[0]).slice(1)).join('');
+  return { ok: true, html: html, at: props.getProperty('BOARD_AT') || '' };
 }
 
 /* ---------- 자동 시간표(시간 트리거) ---------- */

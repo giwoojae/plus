@@ -157,6 +157,8 @@ main{max-width:640px;margin:0 auto;padding:12px 16px calc(120px + env(safe-area-
 .foot button{background:none;border:0;color:var(--sub);text-decoration:underline;cursor:pointer;font-size:12px;padding:6px 4px}
 .home h1{font-size:26px;margin:8px 0 4px;letter-spacing:-.02em}
 .home p{color:var(--sub);margin:0 0 18px;font-size:15px}
+.board{overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:90px}
+.board iframe{border:0;display:block;width:100%;min-height:400px;background:#f4f3ef;border-radius:12px}
 .home-go{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:16px;padding:18px 16px;cursor:pointer;margin-bottom:10px}
 .home-go b{display:block;font-size:19px}
 .home-go small{color:var(--sub);font-size:14px}
@@ -1061,14 +1063,44 @@ function home(){
   $("main").innerHTML=`<div class="home"><h1>기우제반 플러스</h1><p>컴퓨터응용가공산업기사 외부평가 대비</p>
     <button class="home-go" id="goLearn"><b>학습</b><small>문제은행 ${DB.questions.length}문항을 한 문제씩 무작위로 풉니다. 기록은 이 기기에만 남습니다.</small></button>
     <button class="home-go" id="goExam"><b>시험(CBT)</b><small>선생님이 연 모의고사를 봅니다. 크롬에서만 볼 수 있습니다.</small></button>
-    <button class="home-go" id="goFree"><b>상시 CBT</b><small>언제든 혼자 보는 자습용 모의고사입니다. 점수는 선생님께 보내지 않습니다.</small></button>${[K_EXAM,K_FREE].some(k=>((lsGet(k)||{}).recs||[]).some(r=>r&&r.done))?`<button class="home-go" id="goRes"><b>내 시험 결과</b><small>이 기기에서 제출한 시험의 점수, 정답, 해설을 다시 봅니다.</small></button>`:""}</div>`;
-  $("goLearn").onclick=()=>{location.hash="learn"};$("goExam").onclick=()=>{location.hash="exam"};$("goFree").onclick=()=>{location.hash="exam-free"};if($("goRes"))$("goRes").onclick=()=>{location.hash="exam-results"}}
+    <button class="home-go" id="goFree"><b>상시 CBT</b><small>언제든 혼자 보는 자습용 모의고사입니다. 점수는 선생님께 보내지 않습니다.</small></button>
+    <button class="home-go" id="goBoard"><b>점수표</b><small>산기 모의고사와 CBT 회차별 점수를 봅니다. 선생님이 알려 준 반 코드가 필요합니다.</small></button>${[K_EXAM,K_FREE].some(k=>((lsGet(k)||{}).recs||[]).some(r=>r&&r.done))?`<button class="home-go" id="goRes"><b>내 시험 결과</b><small>이 기기에서 제출한 시험의 점수, 정답, 해설을 다시 봅니다.</small></button>`:""}</div>`;
+  $("goLearn").onclick=()=>{location.hash="learn"};$("goExam").onclick=()=>{location.hash="exam"};$("goFree").onclick=()=>{location.hash="exam-free"};$("goBoard").onclick=()=>{location.hash="scores"};if($("goRes"))$("goRes").onclick=()=>{location.hash="exam-results"}}
+/* 점수표(#scores): 학교 PC가 시트에 올린 통합 점수표를 반 코드로 받아 그대로 보여 준다.
+   점수표는 공개 저장소에 두지 않는다(학생 이름이 들어 있음). 코드는 이 기기에 기억한다 */
+const K_BOARD="gwp_board_code";
+function boardScreen(msg){
+  clearInterval(timer);E=null;$("hdr").innerHTML="";
+  const saved=lsGet(K_BOARD)||"";
+  if(saved&&!msg)return loadBoard(String(saved));
+  ecard(`<h2>점수표</h2><div class="field"><label for="bcode">반 코드</label><input id="bcode" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="숫자"></div>
+    ${msg?`<p class="muted">${esc(msg)}</p>`:'<p class="muted">선생님이 알려 준 반 코드를 입력하십시오.</p>'}`);
+  const go=()=>{const c=$("bcode").value.replace(/\D/g,"");if(!c){$("bcode").focus();return}loadBoard(c)};
+  $("bcode").onkeydown=e=>{if(e.key==="Enter"&&!imeEnter(e)){e.preventDefault();go()}};
+  setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"보기",f:go}])}
+function loadBoard(code){
+  if(!SHEET_URL){ecard(`<h2>점수표</h2><p class="muted">시험 서버가 연결되지 않았습니다.</p>`);setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}}]);return}
+  ecard("점수표를 불러오는 중…");const my=NAV;
+  tfetch(SHEET_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({kind:"board",code,ver:VER})},30000)
+    .catch(()=>null).then(j=>{if(my!==NAV)return;
+      if(j&&j.ok&&j.html){lsSet(K_BOARD,code);return showBoard(j)}
+      const why=j&&j.error;if(why==="code")lsSet(K_BOARD,"");
+      boardScreen(why==="code"?"반 코드가 맞지 않습니다.":why==="locked"?"코드를 여러 번 틀려 잠시 막혔습니다. 10분 뒤 다시 시도하십시오.":
+        why==="nocode"||why==="empty"?"아직 점수표가 준비되지 않았습니다.":"점수표를 불러오지 못했습니다. 인터넷 연결을 확인하십시오.")})}
+function showBoard(j){
+  const d=j.at?new Date(j.at):null;
+  $("main").innerHTML=`<div class="board"><p class="muted">${d&&!isNaN(d)?`${d.getMonth()+1}월 ${d.getDate()}일 ${d.getHours()}시 ${String(d.getMinutes()).padStart(2,"0")}분 기준 · `:""}표가 넓으면 옆으로 밀어 봅니다.</p><iframe id="bframe" sandbox="allow-same-origin" title="점수표"></iframe></div>`;
+  const f=$("bframe");f.srcdoc=j.html;
+  f.onload=()=>{try{const b=f.contentDocument.documentElement;f.style.width=Math.max(b.scrollWidth,320)+"px";f.style.height=(b.scrollHeight+10)+"px"}catch(e){}};
+  window.scrollTo(0,0);
+  setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"새로 불러오기",f:()=>loadBoard(String(lsGet(K_BOARD)||""))}])}
 let NAV=0;   // 화면을 옮길 때마다 1 늘린다. 늦게 온 서버 응답이 옮긴 뒤 화면을 덮어쓰지 않게 비교한다
 function route(){
   NAV++;closeSheet();const h=location.hash;
   if(h==="#teacher")teacher();
   else if(/^#exam/.test(h))startExam();
   else if(h==="#learn"){clearInterval(timer);E=null;startLearn()}
+  else if(h==="#scores")boardScreen();
   else home()}
 window.addEventListener("hashchange",route);
 $("sheetBg").onclick=closeSheet;

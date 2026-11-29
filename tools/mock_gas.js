@@ -277,5 +277,25 @@ ok(post({ kind: "admin", pw: "test-pw-0000", action: "status" }).error === "lock
   ok(m.ok && m.open === false && m.rounds.length === 0, "시험이 닫혀 있으면 밀린 회차를 알려 주지 않음");
   ok(post({ kind: "exam", round: "CBT 1회차", name: "병", score: 40, leaves: 0, makeup: 1 }).status === "첫 응시, 보충, 마감 후", "닫힌 뒤 도착한 보충 제출은 마감 후도 붙음");
 }
+// 공개 점수표(auto board_put·board_code, 학생 kind:"board")
+{
+  const A = o => post(Object.assign({ kind: "auto", key: "test-auto-1111" }, o));
+  ok(post({ kind: "board", code: "1234" }).error === "nocode", "코드 정하기 전에는 점수표 안 줌");
+  ok(A({ action: "board_code", code: "12" }).error === "code", "짧은 코드 거부");
+  ok(A({ action: "board_code", code: "4821" }).ok, "반 코드 정하기");
+  ok(post({ kind: "board", code: "4821" }).error === "empty", "올리기 전에는 빈 점수표");
+  const big = "=<!doctype html>" + "가나다라".repeat(25000) + "+끝";
+  const up = A({ action: "board_put", html: big });
+  ok(up.ok && up.parts === 3 && up.code === true, "점수표 올리기(여러 칸으로 나눔)");
+  const g = post({ kind: "board", code: "4821" });
+  ok(g.ok && g.html === big && g.at, "반 코드로 점수표 받기(그대로)");
+  ok(post({ kind: "board", code: "0000" }).error === "code", "틀린 코드 거부");
+  ok(post({ kind: "board", key: "x", code: "" }).error === "code", "빈 코드 거부");
+  A({ action: "board_put", html: "<p>짧음</p>" });
+  ok(post({ kind: "board", code: "4821" }).html === "<p>짧음</p>", "다시 올리면 예전 칸이 남지 않음");
+  ok(post({ kind: "auto", key: "nope", action: "board_put", html: "x" }).ok === false, "자동 키 없이 올리기 거부");
+  for (let i = 0; i < 30; i++) post({ kind: "board", code: "9999" });
+  ok(post({ kind: "board", code: "4821" }).error === "locked", "30번 틀리면 잠금");
+}
 console.log(fails ? `실패 ${fails}건` : "Apps Script 가짜 시트 시험 모두 통과");
 process.exit(fails ? 1 : 0);

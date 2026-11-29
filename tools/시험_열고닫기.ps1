@@ -8,6 +8,9 @@
   .\시험_열고닫기.ps1 자동켜기 / 자동끄기   자동 시간표(평일 08:00~18:30·19:30~21:00, 주말 10~21시 매시)
   .\시험_열고닫기.ps1 점수표          닫힌 회차 결과를 학생명단\CBT점수표_만들기.py 로 넣어 CBT_<회차>.html 을 만든다
                                      (바뀐 회차만, 작업 스케줄러가 10분마다 돌림. 기록은 학생명단\CBT_자동점수표.log)
+  .\시험_열고닫기.ps1 공개점수표      학생명단\통합점수표_만들기.py 로 통합본을 다시 만들어 시트에 올린다(학생은 앱 '점수표'에서 반 코드로 봄)
+                                     '점수표'를 돌릴 때도 통합본이 바뀌었으면 함께 올린다
+  .\시험_열고닫기.ps1 반코드 -코드 4821   학생이 점수표를 볼 때 넣는 반 코드(숫자 4~8자리)를 정한다
   .\시험_열고닫기.ps1 키만들기        처음 한 번: 키를 만들고 붙여넣기 판(.gs)에 넣는다
   .\시험_열고닫기.ps1 키만들기 -새키  키를 바꿀 때
 
@@ -15,7 +18,8 @@
 키 값은 화면에 찍지 않는다. 저장소에는 넣지 않는다.
 #>
 param(
-  [Parameter(Position = 0)][ValidateSet('상태', '열기', '닫기', '자동켜기', '자동끄기', '점수표', '키만들기')][string]$명령 = '상태',
+  [Parameter(Position = 0)][ValidateSet('상태', '열기', '닫기', '자동켜기', '자동끄기', '점수표', '공개점수표', '반코드', '키만들기')][string]$명령 = '상태',
+  [string]$코드 = '',
   [string]$회차 = '',
   [int]$분 = 0,
   [switch]$새키
@@ -80,6 +84,35 @@ function Invoke-Auto($body) {
   return $r
 }
 
+if ($명령 -eq '반코드') {
+  if ($코드 -notmatch '^\d{4,8}$') { throw '반 코드는 숫자 4~8자리로 정합니다(예: -코드 4821).' }
+  Invoke-Auto @{ action = 'board_code'; code = $코드 } | Out-Null
+  Write-Output "반 코드를 정했습니다: $코드"
+  exit 0
+}
+
+# 통합 점수표를 다시 만들고, 지난번 올린 것과 다르면(또는 -강제) 시트에 올린다. 이름이 든 HTML은 시트(비공개)에만 올린다.
+function Publish-Board([string]$sdir, [string]$py, [switch]$강제) {
+  $hashFile = Join-Path $sdir 'CBT_공개점수표_상태.txt'
+  $out = & $py -I (Join-Path $sdir '통합점수표_만들기.py') 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { return "공개 점수표 만들기 실패: $($out.Trim())" }
+  $html = [IO.File]::ReadAllText((Join-Path $sdir '산기_통합점수표.html'), $utf8)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $h = -join ($sha.ComputeHash($utf8.GetBytes($html)) | ForEach-Object { $_.ToString('x2') })
+  if (-not $강제 -and (Test-Path $hashFile) -and ((Get-Content $hashFile -Raw).Trim() -eq $h)) { return '' }
+  $r = Invoke-Auto @{ action = 'board_put'; html = $html }
+  [IO.File]::WriteAllText($hashFile, $h, $utf8)
+  $warn = if (-not $r.code) { ' - 반 코드가 아직 없습니다(반코드 -코드 NNNN)' } else { '' }
+  return ('공개 점수표 올림({0}KB)' -f [math]::Round($html.Length / 1024)) + $warn
+}
+
+if ($명령 -eq '공개점수표') {
+  $sdir = Join-Path $env:USERPROFILE 'Desktop\학생명단'
+  $py = Join-Path $env:LOCALAPPDATA 'Python\pythoncore-3.15-64\python.exe'
+  Write-Output (Publish-Board $sdir $py -강제)
+  exit 0
+}
+
 if ($명령 -eq '점수표') {
   # 학생 이름은 화면·기록에 내보내지 않는다(입력 JSON은 명단 옆 로컬 폴더에만)
   $sdir = Join-Path $env:USERPROFILE 'Desktop\학생명단'
@@ -119,6 +152,8 @@ if ($명령 -eq '점수표') {
   }
   [IO.File]::WriteAllText($stateFile, ($state | ConvertTo-Json -Compress), $utf8)
   if (-not $done) { Write-Output '새로 만든 점수표 없음' }
+  # 통합본(모의고사+CBT)도 바뀌었으면 시트에 올린다. 실패해도 회차 점수표 처리에는 영향 없음
+  try { $b = Publish-Board $sdir $py; if ($b) { Write-Log $b } } catch { Write-Log "공개 점수표 올리기 실패: $($_.Exception.Message)" }
   exit 0
 }
 
