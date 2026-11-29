@@ -1114,9 +1114,10 @@ function loadBoard(code){
         why==="nocode"||why==="empty"?"아직 점수표가 준비되지 않았습니다.":"점수표를 불러오지 못했습니다. 인터넷 연결을 확인하십시오.")})}
 function showBoard(j){
   const d=j.at?new Date(j.at):null;
-  $("main").innerHTML=`<div class="board"><p class="muted">${d&&!isNaN(d)?`${d.getMonth()+1}월 ${d.getDate()}일 ${d.getHours()}시 ${String(d.getMinutes()).padStart(2,"0")}분 기준 · `:""}표가 넓으면 옆으로 밀어 봅니다.</p><iframe id="bframe" sandbox="allow-same-origin" title="점수표"></iframe></div>`;
+  $("main").innerHTML=`<div class="board"><p class="muted">${d&&!isNaN(d)?`${d.getMonth()+1}월 ${d.getDate()}일 ${d.getHours()}시 ${String(d.getMinutes()).padStart(2,"0")}분 기준 · `:""}표가 넓으면 이름 오른쪽을 옆으로 밀어 봅니다.</p><iframe id="bframe" sandbox="allow-same-origin" title="점수표"></iframe></div>`;
   const f=$("bframe");f.srcdoc=j.html;
-  f.onload=()=>{try{const b=f.contentDocument.documentElement;f.style.width=Math.max(b.scrollWidth,320)+"px";f.style.height=(b.scrollHeight+10)+"px"}catch(e){}};
+  // 틀은 화면 너비에 맞추고, 넓은 표는 점수표 안에서만 옆으로 밀린다(이름 칸은 고정). 높이만 내용에 맞춘다
+  f.onload=()=>{try{const b=f.contentDocument.documentElement;f.style.height=(b.scrollHeight+10)+"px"}catch(e){}};
   window.scrollTo(0,0);
   setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"새로 불러오기",f:()=>loadBoard(BOARD_CODE)}])}
 let NAV=0;   // 화면을 옮길 때마다 1 늘린다. 늦게 온 서버 응답이 옮긴 뒤 화면을 덮어쓰지 않게 비교한다
