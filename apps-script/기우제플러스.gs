@@ -7,6 +7,7 @@
  * 고친 뒤: 저장 + 배포 관리 > 수정 > 새 버전 (doGet·doPost가 바뀐 경우)
  * 교사용 화면: 앱 주소 뒤에 #teacher. 비밀번호는 TEACHER_PW_INIT에 적고 '설정하기'를 실행해 저장한다.
  *   시험 열기·닫기, 회차·제한 시간, 결과 보기, 기록표용 CSV 내려받기를 그 화면에서 한다(시트를 열 필요 없음).
+ * 자동 열기·닫기: tools/시험_열고닫기.ps1 (kind:"auto", AUTO_KEY). 키는 그 스크립트의 '키만들기'가 만들어 붙여넣기 판에 넣는다.
  *
  * 탭
  *   설정    : B1 회차(기록표 회차 이름과 똑같이, 예: 8회차) / B2 상태(열림·닫힘) / B3 제한 시간(분)
@@ -38,6 +39,16 @@ const REPORT_PER_DAY = 50;   // 같은 문항 신고를 하루에 받는 최대 
 // 공개 저장소에는 비워 둔다(저장된 뒤에는 이 줄을 다시 비워도 된다).
 const TEACHER_PW_INIT = '';
 const PW_FAIL_LIMIT = 10;     // 10분 안에 비밀번호를 이만큼 틀리면 10분 동안 교사용 명령을 막는다
+// 자동 열기·닫기 키(kind:"auto"). 교사 PC의 tools/시험_열고닫기.ps1 이 쓴다.
+// 할 수 있는 일: 현황·열기·닫기·자동 시간표 켜고 끄기·회차별 첫 응시 결과 읽기(점수표 자동 만들기용).
+// 교사 비밀번호와 따로 둔다(비밀번호·기록표 만들기·신고 목록은 못 본다). 공개 저장소에는 비워 둔다.
+const AUTO_KEY_INIT = '';
+// 자동 시간표: 이 시간 동안 시험을 연다(시작 시각 포함, 끝 시각에 닫음). 시각은 서울 기준, 1분마다 확인한다.
+// 평일은 월~금(공휴일 구분 없음), 주말은 토·일 10시~21시 매시 정각~59분.
+// 칸이 시작될 때마다 지금 회차의 숫자를 1 올린 새 회차로 연다(8회차 → 9회차). 제한 시간은 설정 탭 B3를 그대로 쓴다.
+const AUTO_SLOTS_WEEKDAY = [['08:00', '18:30'], ['19:30', '21:00']];
+const AUTO_SLOTS_WEEKEND = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map(h => { const p = ('0' + h).slice(-2); return [p + ':00', p + ':59']; });
+const AUTO_EVERY_MIN = 1;
 
 /* ---------- 공통 ---------- */
 function ss_() {
@@ -76,6 +87,7 @@ function 설정하기() {
   const ss = id ? SpreadsheetApp.openById(id) : (SpreadsheetApp.getActive() || SpreadsheetApp.create('기우제플러스 기록'));
   props.setProperty('SHEET_ID', ss.getId());
   if (TEACHER_PW_INIT) { props.setProperty('TEACHER_PW', String(TEACHER_PW_INIT)); Logger.log('교사용 비밀번호를 저장했습니다.'); }
+  if (AUTO_KEY_INIT) { props.setProperty('AUTO_KEY', String(AUTO_KEY_INIT)); Logger.log('자동 열기·닫기 키를 저장했습니다.'); }
   Logger.log('기록 시트 주소: ' + ss.getUrl());
   const st = tab_(ss, T_SET);
   st.getRange('A1:A3').setValues([['회차'], ['상태'], ['제한 시간(분)']]).setFontWeight('bold');
@@ -86,6 +98,7 @@ function 설정하기() {
   [T_RES, T_REC, T_REP].forEach(n => tab_(ss, n));
   noteRound_(config_(ss).round);   // 새 판을 붙여 넣은 뒤 지금 회차를 회차 기록의 시작으로 남긴다
   const s1 = ss.getSheetByName('시트1'); if (s1 && ss.getSheets().length > 1) ss.deleteSheet(s1);
+  if (props.getProperty('AUTO_SCHEDULE') !== 'off') 자동시간표_켜기();
   Logger.log('설정 완료');
 }
 
@@ -112,7 +125,9 @@ function doPost(e) {
       else if (d.kind === 'report') r = report_(ss, d);
       else if (d.kind === 'suggest') r = suggest_(ss, d);
       else if (d.kind === 'fix') r = fix_(ss, d);
+      else if (d.kind === 'missing') r = missing_(ss, d);
       else if (d.kind === 'admin') r = admin_(ss, d);
+      else if (d.kind === 'auto') r = auto_(ss, d);
       else r = { ok: false, error: 'kind' };
       SpreadsheetApp.flush();   // 잠금을 풀기 전에 쓴 내용을 반영한다(다음 요청이 바로 읽도록)
       return out_(r);
@@ -147,10 +162,35 @@ function exam_(ss, d) {
     return { ok: false, error: 'bad data' };
   const again = rows.some(r => String(r[0]) === round && norm_(r[1]) === norm_(name));
   const st = [again ? '재응시' : '첫 응시'];
-  if (!cfg.open || !current) st.push('마감 후');
+  // 밀린 회차 이어 보기(kind:"missing"으로 받은 지난 회차): 처음 보는 회차면 '보충'으로 남긴다(첫 응시로 점수표에 들어감)
+  const makeup = !!d.makeup && !current;
+  if (makeup && !again) st.push('보충');
+  if (!cfg.open || (!current && !makeup)) st.push('마감 후');
   const when = d.submitted ? new Date(d.submitted) : new Date();
   sh.appendRow([safe_(round), safe_(name), score, leaves, st.join(', '), isNaN(when) ? new Date() : when, safe_(String(d.browser || '').slice(0, 60)), sid, marks, '', '', '']);
   return { ok: true, status: st.join(', '), sid: sid };
+}
+// 밀린 회차: 결과 탭에 첫 응시가 있는 지난 회차 가운데 이 이름으로 낸 줄이 없는 회차(오래된 것부터).
+// 시험이 열려 있을 때만 알려 준다(집에서 닫힌 시간에 몰아 보지 않게). 돌려주는 것은 회차 이름뿐이다.
+function missing_(ss, d) {
+  const name = norm_(String(d.name || '').slice(0, 40));
+  if (!name) return { ok: false, error: 'bad data' };
+  const cfg = config_(ss);
+  if (!cfg.open) return { ok: true, open: false, rounds: [] };
+  const sh = resTab_(ss);
+  const n = sh.getLastRow();
+  const rows = n >= 2 ? sh.getRange(2, 1, n - 1, 5).getValues() : [];
+  const num = k => { const m = /(\d+)(?!.*\d)/.exec(k); return m ? Number(m[1]) : 0; };
+  const cur = num(cfg.round), all = {}, mine = {};
+  rows.forEach(r => {
+    const k = String(r[0]).replace(/^'/, '').trim();
+    if (!k || k === '연습') return;
+    if (String(r[4]).indexOf('첫 응시') >= 0) all[k] = true;
+    if (norm_(r[1]) === name) mine[k] = true;
+  });
+  const list = Object.keys(all).filter(k => k !== cfg.round && !mine[k] && (!cur || num(k) < cur))
+    .sort((a, b) => num(a) - num(b) || (a < b ? -1 : a > b ? 1 : 0));
+  return { ok: true, open: true, round: cfg.round, rounds: list.slice(0, 50) };
 }
 // 결과 탭(예전 판이면 새 칸 제목을 채운다)
 function resTab_(ss) {
@@ -281,6 +321,127 @@ function admin_(ss, d) {
     orig: r[9], self: String(r[10] || '')
   }));
   return { ok: true, cfg: cfg, round: round, rows: rows, rounds: rounds };
+}
+
+/* ---------- 자동 열기·닫기(kind:"auto") ---------- */
+// action: status | open(round·minutes) | close. 돌려주는 것은 설정과 지금 회차 제출 수뿐(이름·점수 없음)
+function auto_(ss, d) {
+  const key = PropertiesService.getScriptProperties().getProperty('AUTO_KEY') || '';
+  const cache = CacheService.getScriptCache();
+  const fails = Number(cache.get('autofail') || 0);
+  if (!key) return { ok: false, error: 'nokey' };
+  if (fails >= PW_FAIL_LIMIT) return { ok: false, error: 'locked' };
+  if (String(d.key || '') !== key) { cache.put('autofail', String(fails + 1), 600); return { ok: false, error: 'key' }; }
+  if (fails) cache.remove('autofail');
+  const st = tab_(ss, T_SET);
+  const a = String(d.action || 'status');
+  if (a === 'open') {
+    const r = String(d.round || '').replace(/\s+/g, ' ').trim().slice(0, 20);
+    const m = Math.max(1, Math.min(180, Math.round(Number(d.minutes) || 30)));
+    if (!r) return { ok: false, error: 'round' };
+    if (r === '연습') return { ok: false, error: 'demo' };
+    const before = config_(ss).round;
+    if (before && before !== r) addPastRound_(before);
+    st.getRange('B1:B3').setValues([[safe_(r)], ['열림'], [m]]);
+  } else if (a === 'close') {
+    st.getRange('B2').setValue('닫힘');
+  } else if (a === 'schedule_on' || a === 'schedule_off') {
+    PropertiesService.getScriptProperties().setProperty('AUTO_SCHEDULE', a === 'schedule_on' ? 'on' : 'off');
+  } else if (a === 'rounds' || a === 'results') {
+    return autoResults_(ss, a, String(d.round || '').trim());
+  } else if (a !== 'status') return { ok: false, error: 'action' };
+  const cfg = config_(ss);
+  noteRound_(cfg.round);
+  cfg.state = String(st.getRange('B2').getValue()).trim();
+  cfg.schedule = PropertiesService.getScriptProperties().getProperty('AUTO_SCHEDULE') === 'off' ? 'off' : 'on';
+  const sh = tab_(ss, T_RES);
+  const n = sh.getLastRow();
+  const col = n >= 2 ? sh.getRange(2, 1, n - 1, 1).getValues() : [];
+  const count = col.filter(r => String(r[0]).replace(/^'/, '') === cfg.round).length;
+  return { ok: true, cfg: cfg, count: count };
+}
+
+// rounds: 회차마다 첫 응시 수·바뀜 표시(sig)·첫 제출 날짜, 지금 열린 회차
+// results: 한 회차의 첫 응시만 이름·점수(맞음 처리 반영)·탭 이탈
+function autoResults_(ss, a, want) {
+  const cfg = config_(ss);
+  const sh = resTab_(ss);
+  const n = sh.getLastRow();
+  const all = n >= 2 ? sh.getRange(2, 1, n - 1, NCOL).getValues() : [];
+  const first = all.filter(r => String(r[4]).indexOf('첫 응시') >= 0);
+  const rk = r => String(r[0]).replace(/^'/, '').trim();
+  if (a === 'results') {
+    if (!want) return { ok: false, error: 'round' };
+    return { ok: true, round: want, rows: first.filter(r => rk(r) === want).map(r => ({
+      name: String(r[1]).replace(/^'/, ''), score: Number(r[2]) || 0, leaves: Number(r[3]) || 0,
+      late: String(r[4]).indexOf('보충') >= 0 })) };
+  }
+  const map = {};
+  first.forEach(r => {
+    const k = rk(r); if (!k) return;
+    const m = map[k] || (map[k] = { round: k, count: 0, sum: 0, date: '' });
+    m.count++; m.sum += (Number(r[2]) || 0) * 1000 + (Number(r[3]) || 0);
+    const t = r[5] instanceof Date ? r[5] : new Date(r[5]);
+    const ds = isNaN(t) ? '' : Utilities.formatDate(t, 'Asia/Seoul', 'yyyyMMdd');
+    if (ds && (!m.date || ds < m.date)) m.date = ds;
+  });
+  const rounds = Object.keys(map).map(k => ({ round: k, count: map[k].count, sig: map[k].count + ':' + map[k].sum, date: map[k].date }));
+  return { ok: true, open: cfg.open ? cfg.round : '', rounds: rounds };
+}
+
+/* ---------- 자동 시간표(시간 트리거) ---------- */
+// 편집기에서 한 번 실행하면 5분마다 '자동시간표_확인'이 돈다('설정하기'도 이것을 부른다). 여러 번 실행해도 트리거는 하나.
+function 자동시간표_켜기() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === '자동시간표_확인').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('자동시간표_확인').timeBased().everyMinutes(AUTO_EVERY_MIN).create();
+  PropertiesService.getScriptProperties().setProperty('AUTO_SCHEDULE', 'on');
+  Logger.log('자동 시간표를 켰습니다: 평일 ' + AUTO_SLOTS_WEEKDAY.map(s => s.join('~')).join(', ') + ' / 주말 10시~21시 매시 정각~59분');
+}
+function 자동시간표_끄기() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === '자동시간표_확인').forEach(t => ScriptApp.deleteTrigger(t));
+  PropertiesService.getScriptProperties().setProperty('AUTO_SCHEDULE', 'off');
+  Logger.log('자동 시간표를 껐습니다.');
+}
+// 회차 이름의 마지막 숫자를 1 올린다(8회차 → 9회차). 숫자가 없거나 비었거나 '연습'이면 1회차
+function nextRound_(r) {
+  r = String(r || '').trim();
+  if (!r || r === '연습' || !/\d/.test(r)) return '1회차';
+  return r.replace(/(\d+)(?!.*\d)/, n => String(Number(n) + 1));
+}
+// 지금 시각이 들어 있는 칸 이름(날짜#평일·주말#칸 번호). 칸 밖이면 ''
+function slotNow_(now) {
+  const day = Number(Utilities.formatDate(now, 'Asia/Seoul', 'u'));   // 1=월 … 7=일
+  const kind = day > 5 ? 'E' : 'D', slots = day > 5 ? AUTO_SLOTS_WEEKEND : AUTO_SLOTS_WEEKDAY;
+  const hm = Utilities.formatDate(now, 'Asia/Seoul', 'HH:mm'), date = Utilities.formatDate(now, 'Asia/Seoul', 'yyyy-MM-dd');
+  const i = slots.findIndex(s => hm >= s[0] && hm < s[1]);
+  return i < 0 ? '' : date + '#' + kind + i;
+}
+// 칸이 새로 시작되면 다음 회차로 열고, 칸이 끝났으면 자동으로 연 회차를 닫는다.
+// 칸 안에서 선생님이 직접 닫으면 그 칸에는 다시 열지 않는다. 선생님이 다른 회차로 바꿔 열었으면 닫지 않는다.
+function 자동시간표_확인(now) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('AUTO_SCHEDULE') === 'off') return;
+  // 1분마다 돌므로 할 일이 없으면 시트를 열지 않고 바로 끝낸다(트리거 실행 시간 한도 절약)
+  const slot = slotNow_(now instanceof Date ? now : new Date());
+  const lastSlot = props.getProperty('AUTO_SLOT') || '';
+  if (slot ? slot === lastSlot : props.getProperty('AUTO_OPEN') !== '1') return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return;   // 다음 확인 때 다시 한다
+  try {
+    const ss = ss_(), st = tab_(ss, T_SET), cfg = config_(ss);
+    const autoRound = props.getProperty('AUTO_ROUND') || '';
+    if (slot && slot !== lastSlot) {
+      const next = nextRound_(cfg.round);
+      if (cfg.round && cfg.round !== next) addPastRound_(cfg.round);
+      st.getRange('B1:B2').setValues([[safe_(next)], ['열림']]);
+      noteRound_(next);
+      props.setProperty('AUTO_SLOT', slot); props.setProperty('AUTO_ROUND', next); props.setProperty('AUTO_OPEN', '1');
+    } else if (!slot && props.getProperty('AUTO_OPEN') === '1') {
+      if (cfg.round === autoRound) st.getRange('B2').setValue('닫힘');
+      props.setProperty('AUTO_OPEN', '0');
+    }
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
 }
 
 /* ---------- 기록표에 넣기 ---------- */

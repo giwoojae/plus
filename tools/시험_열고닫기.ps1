@@ -1,0 +1,133 @@
+﻿<#
+기우제반 플러스 시험 자동 열기·닫기 (시트 스크립트 kind:"auto")
+
+사용
+  .\시험_열고닫기.ps1 상태
+  .\시험_열고닫기.ps1 열기 -회차 9회차 -분 60
+  .\시험_열고닫기.ps1 닫기
+  .\시험_열고닫기.ps1 자동켜기 / 자동끄기   자동 시간표(평일 08:00~18:30·19:30~21:00, 주말 10~21시 매시)
+  .\시험_열고닫기.ps1 점수표          닫힌 회차 결과를 학생명단\CBT점수표_만들기.py 로 넣어 CBT_<회차>.html 을 만든다
+                                     (바뀐 회차만, 작업 스케줄러가 10분마다 돌림. 기록은 학생명단\CBT_자동점수표.log)
+  .\시험_열고닫기.ps1 키만들기        처음 한 번: 키를 만들고 붙여넣기 판(.gs)에 넣는다
+  .\시험_열고닫기.ps1 키만들기 -새키  키를 바꿀 때
+
+키는 이 PC의 이 Windows 계정에서만 풀리게 암호화해 %LOCALAPPDATA%\giwoojae_plus\auto_key.dat 에 둔다.
+키 값은 화면에 찍지 않는다. 저장소에는 넣지 않는다.
+#>
+param(
+  [Parameter(Position = 0)][ValidateSet('상태', '열기', '닫기', '자동켜기', '자동끄기', '점수표', '키만들기')][string]$명령 = '상태',
+  [string]$회차 = '',
+  [int]$분 = 0,
+  [switch]$새키
+)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Security
+
+$URL = 'https://script.google.com/macros/s/AKfycbwb5ZbfyTaYW1Xr6ZEFJFIZ9ylF1bnw1sBhi9kkU8sfis_gY4E9EPstPi8-nJ5reiPY/exec'
+$keyDir = Join-Path $env:LOCALAPPDATA 'giwoojae_plus'
+$keyFile = Join-Path $keyDir 'auto_key.dat'
+$root = Split-Path $PSScriptRoot -Parent
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+
+function Save-Key([string]$k) {
+  New-Item -ItemType Directory -Force $keyDir | Out-Null
+  $enc = [Security.Cryptography.ProtectedData]::Protect($utf8.GetBytes($k), $null, 'CurrentUser')
+  [IO.File]::WriteAllBytes($keyFile, $enc)
+}
+function Read-Key {
+  if (-not (Test-Path $keyFile)) { throw "키가 없습니다. 먼저 '키만들기'를 실행합니다." }
+  $b = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($keyFile), $null, 'CurrentUser')
+  return $utf8.GetString($b)
+}
+
+if ($명령 -eq '키만들기') {
+  if ($새키 -or -not (Test-Path $keyFile)) {
+    $chars = 'abcdefghijkmnpqrstuvwxyz23456789'.ToCharArray()
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $buf = New-Object byte[] 32; $rng.GetBytes($buf)
+    Save-Key (-join ($buf | ForEach-Object { $chars[$_ % $chars.Length] }))
+    Write-Output '새 키를 만들어 이 PC에 저장했습니다.'
+  } else { Write-Output '이미 있는 키를 씁니다(바꾸려면 -새키).' }
+  $key = Read-Key
+  $src = Join-Path $root 'apps-script\기우제플러스.gs'
+  $pasteDir = Join-Path $root 'work\시트_붙여넣기'
+  $paste = Join-Path $pasteDir '기우제플러스_붙여넣기용.gs'
+  if (-not (Test-Path $paste)) { throw "붙여넣기 판이 없습니다: $paste" }
+  $old = [IO.File]::ReadAllText($paste, $utf8)
+  $m = [regex]::Match($old, "(?m)^const TEACHER_PW_INIT = '.*';")
+  if (-not $m.Success) { throw '이전 붙여넣기 판에서 교사 비밀번호 줄을 찾지 못했습니다.' }
+  Copy-Item $paste (Join-Path $pasteDir '기우제플러스_붙여넣기용_이전판.gs') -Force
+  $new = [IO.File]::ReadAllText($src, $utf8)
+  $new = [regex]::Replace($new, "(?m)^const TEACHER_PW_INIT = '';", { param($x) $m.Value })
+  $new = [regex]::Replace($new, "(?m)^const AUTO_KEY_INIT = '';", { param($x) "const AUTO_KEY_INIT = '$key';" })
+  [IO.File]::WriteAllText($paste, $new, $utf8)
+  Write-Output "붙여넣기 판을 새로 만들었습니다: $paste"
+  Write-Output '다음: 이 파일 전체를 시트 스크립트에 붙여 넣고 저장 → 설정하기 실행 → 배포 관리 > 수정 > 새 버전.'
+  exit 0
+}
+
+function Invoke-Auto($body) {
+  $body.kind = 'auto'; $body.key = (Read-Key)
+  $json = $body | ConvertTo-Json -Compress
+  $res = Invoke-WebRequest -Uri $URL -Method Post -Body $utf8.GetBytes($json) -ContentType 'text/plain; charset=utf-8' -UseBasicParsing
+  $ms = New-Object IO.MemoryStream; $res.RawContentStream.CopyTo($ms)
+  $r = $utf8.GetString($ms.ToArray()) | ConvertFrom-Json
+  if (-not $r.ok) {
+    $why = @{ nokey = '시트에 키가 아직 없습니다(새 판 붙여 넣고 설정하기·새 버전 배포 필요)'; key = '키가 맞지 않습니다'; locked = '키를 여러 번 틀려 10분 동안 막혔습니다'; round = '회차가 비었습니다'; demo = "'연습'은 시험 회차로 열 수 없습니다"; busy = '시트가 바쁩니다. 잠시 뒤 다시 합니다'; action = '시트가 옛 판입니다(새 판 배포 필요)'; kind = '시트가 옛 판입니다(새 판 배포 필요)' }[[string]$r.error]
+    if (-not $why) { $why = [string]$r.error }
+    throw "실패: $why"
+  }
+  return $r
+}
+
+if ($명령 -eq '점수표') {
+  # 학생 이름은 화면·기록에 내보내지 않는다(입력 JSON은 명단 옆 로컬 폴더에만)
+  $sdir = Join-Path $env:USERPROFILE 'Desktop\학생명단'
+  $py = Join-Path $env:LOCALAPPDATA 'Python\pythoncore-3.15-64\python.exe'
+  $log = Join-Path $sdir 'CBT_자동점수표.log'
+  $stateFile = Join-Path $sdir 'CBT_자동점수표_상태.json'
+  $aliasFile = Join-Path $sdir 'CBT_이름별칭.json'
+  function Write-Log($s) { $line = (Get-Date -Format 'yyyy-MM-dd HH:mm') + ' ' + $s; [IO.File]::AppendAllText($log, $line + "`r`n", $utf8); Write-Output $line }
+  $state = @{}
+  if (Test-Path $stateFile) { (Get-Content $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $state[$_.Name] = [string]$_.Value } }
+  $alias = @{}
+  if (Test-Path $aliasFile) { (Get-Content $aliasFile -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $alias[($_.Name -replace '\s', '')] = [string]$_.Value } }
+  # 처음 돌 때: 이미 손으로 넣은 회차(CBT_기록.csv 머리글)는 시트 결과로 덮어쓰지 않는다
+  $hist = Join-Path $sdir 'CBT_기록.csv'
+  $manual = @()
+  if (Test-Path $hist) { $h = (Get-Content $hist -TotalCount 1 -Encoding UTF8) -split ','; $manual = $h | Where-Object { $_ -match '\|' } | ForEach-Object { ($_ -split '\|')[0] } }
+  $info = Invoke-Auto @{ action = 'rounds' }
+  $done = 0
+  foreach ($g in $info.rounds) {
+    $name = ($g.round -replace '\s', '')
+    if ($g.round -eq $info.open -or $g.count -lt 1) { continue }      # 열려 있는 회차는 닫힌 뒤에
+    if ($state[$name] -eq $g.sig) { continue }                       # 바뀐 것 없음
+    if (-not $state.ContainsKey($name) -and $manual -contains $name) { $state[$name] = $g.sig; Write-Log "$name 손으로 넣은 회차라 건너뜀"; continue }
+    $rows = (Invoke-Auto @{ action = 'results'; round = $g.round }).rows
+    $inp = [ordered]@{}
+    # 세 번째 값 1 = 보충(밀린 회차 이어 보기로 나중에 본 점수)
+    foreach ($x in $rows) { $k = ($x.name -replace '\s', ''); if ($alias.ContainsKey($k)) { $k = $alias[$k] }; if (-not $inp.Contains($k)) { $inp[$k] = @([int]$x.score, [int]$x.leaves, $(if ($x.late) { 1 } else { 0 })) } }
+    $jf = Join-Path $sdir "CBT입력_$name.json"
+    [IO.File]::WriteAllText($jf, ($inp | ConvertTo-Json -Compress), $utf8)
+    $date = if ($g.date) { $g.date } else { Get-Date -Format 'yyyyMMdd' }
+    # 손으로 넣은 회차는 덮어쓰지 않고, 빈칸인 학생의 보충 점수만 채운다
+    $extra = @('--skip-unknown'); if ($manual -contains $name) { $extra += '--fill-late' }
+    $out = & $py -I (Join-Path $sdir 'CBT점수표_만들기.py') add $jf $name $date @extra 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Log "$name 실패: $($out.Trim())"; continue }
+    $state[$name] = $g.sig; $done++
+    Write-Log ("$name($date) {0}명: " -f $rows.Count + (($out.Trim() -split "`r?`n") -join ' / '))
+  }
+  [IO.File]::WriteAllText($stateFile, ($state | ConvertTo-Json -Compress), $utf8)
+  if (-not $done) { Write-Output '새로 만든 점수표 없음' }
+  exit 0
+}
+
+$body = @{ action = @{ '상태' = 'status'; '열기' = 'open'; '닫기' = 'close'; '자동켜기' = 'schedule_on'; '자동끄기' = 'schedule_off' }[$명령] }
+if ($명령 -eq '열기') {
+  if (-not $회차) { throw "열기에는 -회차 가 필요합니다(예: -회차 9회차)." }
+  $body.round = $회차
+  if ($분 -gt 0) { $body.minutes = $분 }
+}
+$r = Invoke-Auto $body
+$sch = if ($r.cfg.schedule -eq 'off') { '꺼짐' } else { '켜짐' }
+Write-Output ("회차 {0} / 상태 {1} / 제한 {2}분 / 이 회차 제출 {3}건 / 자동 시간표 {4}" -f $r.cfg.round, $r.cfg.state, $r.cfg.minutes, $r.count, $sch)

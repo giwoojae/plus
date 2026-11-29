@@ -766,6 +766,7 @@ function nameScreen(){
       <li><b>시험 중 다른 화면(다른 앱·탭)으로 나가면 그 횟수가 기록으로 남습니다.</b></li>
       <li>새로고침하거나 화면이 꺼져도 고른 답은 그대로 남습니다. 시간은 계속 흐릅니다.</li>
       <li>제출하면 바로 점수와 문항별 맞음·틀림, 정답, 해설을 볼 수 있습니다. 결과는 이 기기의 '내 시험 결과'에 남습니다.</li>
+      <li>못 본 지난 회차가 있으면 이번 회차를 제출한 뒤 결과 화면에서 밀린 회차를 이어서 볼 수 있습니다.</li>
     </ul></div>${demo?'<p class="muted">연습 화면입니다. 기록을 보내지 않습니다.</p>':""}`);
   const go=()=>{const name=$("nm").value.replace(/\s+/g," ").trim().slice(0,20);
     if(!name){$("nm").focus();return}
@@ -776,6 +777,45 @@ function nameScreen(){
     resume(rec)};
   $("nm").onkeydown=e=>{if(e.key==="Enter"&&!imeEnter(e)){e.preventDefault();go()}};
   setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"시작",f:go}])}
+/* 밀린 회차 이어 보기: 시험이 열려 있을 때, 결과 화면에서 이 이름으로 못 본 지난 회차를 오래된 것부터 하나씩 본다.
+   시트가 첫 응시 + '보충'으로 받아 그 회차 점수표에 들어간다 */
+const MK={};   // 이름별 밀린 회차(1분 동안 기억)
+function checkMakeup(rec){
+  if(local(rec)||!rec.name||!SHEET_URL||location.hash!=="#exam"||!CFG||!CFG.open)return;
+  const key=rec.name.replace(/\s+/g,""),my=NAV,c=MK[key];
+  const show=list=>{if(my!==NAV||E!==rec)return;const el=$("mkSt");if(!el)return;
+    const seen=new Set(EX.recs.filter(r=>!r.free&&r.started).map(r=>r.round));   // 이 기기에서 이미 본 회차(시트에 아직 안 닿았어도)
+    const left=list.filter(x=>!seen.has(x));
+    if(!left.length){el.innerHTML="";return}
+    el.innerHTML=`<div class="notice" style="text-align:left"><b>못 본 지난 회차가 ${left.length}개 있습니다.</b><br>${left.map(esc).join(", ")}<br><button class="link" id="mkGo">밀린 회차 이어 보기</button></div>`;
+    $("mkGo").onclick=()=>makeupIntro(rec.name,left)};
+  if(c&&Date.now()-c.at<60000)return show(c.list);
+  tfetch(SHEET_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({kind:"missing",name:rec.name,ver:VER})})
+    .catch(()=>null).then(j=>{if(!j||!j.ok||!Array.isArray(j.rounds))return;
+      MK[key]={at:Date.now(),list:j.rounds.map(String)};show(MK[key].list)})}
+function makeupIntro(name,list){
+  ecard(`<h2>밀린 회차 이어 보기</h2><p class="muted">${esc(name)}</p>
+    <div class="notice"><ul>
+      <li>못 본 지난 회차: <b>${list.map(esc).join(", ")}</b></li>
+      <li>앞 회차부터 하나씩 봅니다. 한 회차를 제출하면 결과 화면에서 다음 회차로 이어 갈 수 있습니다.</li>
+      <li>회차마다 40문항, 제한 시간은 지금 열린 시험과 같습니다. 시작할 때마다 새 시험지를 만듭니다.</li>
+      <li>점수는 그 회차 점수표에 보충 응시로 들어갑니다. 시험이 열려 있는 시간에만 시작할 수 있습니다.</li>
+      <li><b>시험 중 다른 화면(다른 앱·탭)으로 나가면 그 횟수가 기록으로 남습니다.</b></li>
+    </ul></div>`);
+  setAct([{t:"돌아가기",g:1,f:startExam},{t:`${list[0]} 시작`,f:()=>startMakeup(name,list[0])}])}
+function startMakeup(name,round){
+  ecard("시험 정보를 확인하는 중…");const my=NAV;
+  fetchConfig().then(c=>{if(my!==NAV)return;
+    if(!c||!c.ok||!c.open){
+      ecard(`<h2>지금은 밀린 회차를 볼 수 없습니다</h2><p class="muted">밀린 회차는 시험이 열려 있는 시간에만 시작할 수 있습니다.</p>`);
+      setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"새로 확인",f:startExam}]);return}
+    CFG={round:String(c.round||""),open:true,minutes:Math.max(1,Number(c.minutes)||30)};
+    const old=EX.recs.find(r=>!r.free&&r.round===round);
+    if(old&&old.done)return showReview(old);
+    if(old&&old.started)return resume(old);
+    const now=Date.now();
+    const rec={round,name,makeup:true,minutes:CFG.minutes,started:now,deadline:now+CFG.minutes*60000,items:buildExam(DB.questions),a:{},at:0,leaves:0,done:null,sent:false};
+    EX.recs.push(rec);trimRecs();esave();resume(rec)})}
 function resume(rec){E=rec;ei=Math.min(E.at||0,E.items.length-1);
   if(Date.now()>=E.deadline){submit(true);return}
   renderQ();clearInterval(timer);timer=setInterval(tick,1000)}
@@ -847,7 +887,7 @@ function submit(auto){
   // 제출 번호는 기기에서 만들어 함께 보낸다. 다시 보내도 시트에 한 줄만 남고, 시트가 돌려준 번호를 기기에 저장한다.
   if(!E.sid)E.sid=(Date.now().toString(36)+Math.random().toString(36).slice(2,8)+"000000").slice(0,12);
   E.self=[];E.marks=examMarks(BYID,E);   // 결과 다시 보기도 이 채점을 따른다(시트와 같은 점수)
-  E.payload=local(E)?null:{kind:"exam",round:E.round,name:E.name,score:r.score,marks:E.marks,leaves:E.leaves||0,sid:E.sid,
+  E.payload=local(E)?null:{kind:"exam",round:E.round,name:E.name,score:r.score,marks:E.marks,leaves:E.leaves||0,sid:E.sid,makeup:E.makeup?1:undefined,
     started:new Date(E.started).toISOString(),submitted:new Date(E.done).toISOString(),browser:BROWSER_TEXT,ver:VER};
   esave();showReview(E)}
 /* 시험 기록 전송: 시트 응답(제출 번호 포함)을 돌려준다. 실패 false, 서버 없음 null */
@@ -916,11 +956,11 @@ function showReview(rec,at){
   const r=examResult(BYID,rec);rec.score=r.score;
   const nSelf=r.rows.filter(x=>x.self).length,orig=nSelf?examResult(BYID,Object.assign({},rec,{self:[]})).score:0;
   const sendTxt=rec.free?"자습용이라 기록을 보내지 않습니다.":rec.round==="연습"?"연습이라 기록을 보내지 않습니다.":rec.sent?"기록을 보냈습니다.":"";
-  let h=`<div class="done"><p class="muted">${esc(rec.round)}${rec.free?"":" · "+esc(rec.name)}${rec.auto?" · 시간이 끝나 자동 제출":""}</p>
+  let h=`<div class="done"><p class="muted">${esc(rec.round)}${rec.makeup?" · 보충":""}${rec.free?"":" · "+esc(rec.name)}${rec.auto?" · 시간이 끝나 자동 제출":""}</p>
     <div class="big-score">${rec.score}점</div>
     ${nSelf?`<p class="muted">원래 점수 ${orig}점 · 스스로 맞음 처리 ${nSelf}문항</p>`:""}
     <p class="muted">맞힌 문항 ${r.ok.filter(Boolean).length} / ${rec.items.length}</p>
-    <p class="muted" id="sendSt">${sendTxt}</p><p class="muted" id="fixSt">${rec.fixErr?esc(rec.fixErr):""}</p></div>`;
+    <p class="muted" id="sendSt">${sendTxt}</p><p class="muted" id="fixSt">${rec.fixErr?esc(rec.fixErr):""}</p><div id="mkSt"></div></div>`;
   if(r.rows.some(x=>x.selfable))h+=`<p class="muted">단답형 답이 뜻은 맞는데 표기가 달라 틀림이 되었으면 '맞음으로 표시'를 누르십시오. ${local(rec)?"점수가 바로 고쳐집니다":"점수가 바로 고쳐지고 선생님 시트에도 기록됩니다"}. 계산형은 고칠 수 없습니다.</p>`;
   h+=`<p class="muted">번호를 누르면 그 문항으로 갑니다.</p>`;
   h+=`<div class="qnav" style="margin:12px 0">${rec.items.map((_,i)=>`<button class="${r.ok[i]?"ok":"no"}" data-go="${i}" aria-label="${i+1}번 ${r.ok[i]?"맞음":"틀림"}">${i+1}</button>`).join("")}</div>`;
@@ -944,7 +984,7 @@ function showReview(rec,at){
   $("main").querySelectorAll("[data-self]").forEach(b=>b.onclick=()=>{const i=+b.dataset.self;toggleSelf(rec,i,!(rec.self||[]).includes(i))});
   if(at!=null&&$("rv"+at))$("rv"+at).scrollIntoView({block:"center"});
   setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"내 시험 결과",f:()=>{if(location.hash==="#exam-results")myResults();else location.hash="exam-results"}}]);
-  sendRec(rec);sendFix(rec)}
+  sendRec(rec);sendFix(rec);checkMakeup(rec)}
 /* 탭 이탈 횟수: 시험 중 화면이 가려질 때마다 1 더한다 */
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden&&E&&E.started&&!E.done&&/^#exam/.test(location.hash)){E.leaves=(E.leaves||0)+1;esave()}

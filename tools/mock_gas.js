@@ -1,7 +1,8 @@
 // 가짜 시트로 apps-script/기우제플러스.gs 시험(교사용 명령·시험 제출·기록표용·인정 답안 제안). 실행: node tools/mock_gas.js
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const src = fs.readFileSync(path.join(__dirname, "..", "apps-script", "기우제플러스.gs"), "utf8")
-  .replace("const TEACHER_PW_INIT = '';", "const TEACHER_PW_INIT = 'test-pw-0000';");
+  .replace("const TEACHER_PW_INIT = '';", "const TEACHER_PW_INIT = 'test-pw-0000';")
+  .replace("const AUTO_KEY_INIT = '';", "const AUTO_KEY_INIT = 'test-auto-1111';");
 
 function colRow(a1) { const m = /^([A-Z]+)(\d+)$/.exec(a1); return [m[1].charCodeAt(0) - 64, +m[2]]; }
 class Sheet {
@@ -37,8 +38,19 @@ const ctx = {
   CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
   LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => lockFree, releaseLock() {} }) },
   ContentService: { createTextOutput: s => ({ s, setMimeType() { return this; } }), MimeType: { JSON: "json" } },
-  Logger: { log: () => {} }, console, Date, JSON, Math, Number, String
+  Logger: { log: () => {} }, console, Date, JSON, Math, Number, String,
+  // 서울 시각으로 'u'(1=월~7=일)·'HH:mm'·'yyyy-MM-dd'만 흉내 낸다
+  Utilities: { formatDate: (d, tz, f) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short" }).formatToParts(d).map(x => [x.type, x.value]));
+    if (f === "u") return String(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(p.weekday) + 1);
+    if (f === "HH:mm") return p.hour + ":" + p.minute;
+    if (f === "yyyyMMdd") return p.year + p.month + p.day;
+    return p.year + "-" + p.month + "-" + p.day;
+  } },
+  ScriptApp: { getProjectTriggers: () => triggers.slice(), deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1),
+    newTrigger: h => ({ timeBased: () => ({ everyMinutes: m => ({ create: () => triggers.push({ getHandlerFunction: () => h, m }) }) }) }) }
 };
+const triggers = [];
 vm.createContext(ctx); vm.runInContext(src, ctx);
 const post = o => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(o) } }).s);
 let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.log("실패:", m); } };
@@ -70,6 +82,22 @@ ok(post({ kind: "exam", round: "9회차", name: "가", score: 40, sid: "zzzzzz1"
 r = post({ kind: "admin", pw: "test-pw-0000", action: "close", round: "8회차" });
 ok(r.ok && r.cfg.state === "닫힘" && r.rows.length === 5, "닫기·결과 5건");
 ok(post({ kind: "exam", round: "8회차", name: "라마바", score: 70, leaves: 0, browser: "크롬" }).status.includes("마감 후"), "닫은 뒤 제출은 마감 후");
+// 자동 열기·닫기 키(kind:"auto")
+ok(props.AUTO_KEY === "test-auto-1111", "자동 키 저장");
+ok(post({ kind: "auto", key: "test-pw-0000", action: "status" }).error === "key", "자동 명령에 교사 비밀번호는 안 통함");
+ok(post({ kind: "auto", key: "test-auto-1111", action: "record" }).error === "action", "자동 명령은 기록표 만들기 못 함");
+r = post({ kind: "auto", key: "test-auto-1111", action: "status" });
+ok(r.ok && r.cfg.state === "닫힘" && r.count === 6 && r.rows === undefined, "자동 현황(이름·점수 없이 제출 수만)");
+r = post({ kind: "auto", key: "test-auto-1111", action: "open", round: "8회차", minutes: 50 });
+ok(r.ok && r.cfg.open && r.cfg.minutes === 50, "자동 열기");
+r = post({ kind: "auto", key: "test-auto-1111", action: "close" });
+ok(r.ok && r.cfg.state === "닫힘" && !r.cfg.open, "자동 닫기");
+r = post({ kind: "auto", key: "test-auto-1111", action: "rounds" });
+{ const g = r.ok && r.rounds.find(x => x.round === "8회차");
+  ok(g && g.count === 5 && /^\d{8}$/.test(g.date) && r.open === "", "자동 회차 목록(첫 응시 수·날짜)"); }
+r = post({ kind: "auto", key: "test-auto-1111", action: "results", round: "8회차" });
+ok(r.ok && r.rows.length === 5 && r.rows.every(x => typeof x.score === "number" && typeof x.leaves === "number"), "자동 회차 결과(첫 응시만)");
+ok(post({ kind: "auto", key: "test-auto-1111", action: "results" }).error === "round", "회차 없이 결과 요청 거부");
 r = post({ kind: "admin", pw: "test-pw-0000", action: "record", round: "8회차" });
 ok(r.ok && sheets["기록표용"].getLastRow() === 6, "기록표용 만들기(첫 응시 5명)");
 // 인정 답안 제안 (SPEC_1124 D): 문항 번호와 학생 답만 신고 탭에, 학번·이름은 남기지 않는다
@@ -181,5 +209,73 @@ ok(post({ kind: "suggest", id: "", answer: "x" }).error === "bad data", "문항 
 }
 for (let i = 0; i < 10; i++) post({ kind: "admin", pw: "1", action: "status" });
 ok(post({ kind: "admin", pw: "test-pw-0000", action: "status" }).error === "locked", "10번 틀리면 잠금");
+
+// 자동 시간표(평일 08:00~18:30, 19:30~21:00, 서울 시각)
+{
+  ok(triggers.length === 1 && triggers[0].getHandlerFunction() === "자동시간표_확인" && triggers[0].m === 1, "설정하기가 1분 트리거 하나를 만듦");
+  ctx.자동시간표_켜기(); ok(triggers.length === 1, "다시 켜도 트리거는 하나");
+  ok(ctx.nextRound_("8회차") === "9회차" && ctx.nextRound_("2차 12회차") === "2차 13회차" && ctx.nextRound_("") === "1회차" && ctx.nextRound_("연습") === "1회차", "다음 회차 이름");
+  const at = s => ctx.자동시간표_확인(new Date(s + "+09:00"));
+  const set = () => [sheets["설정"].cell(1, 2), sheets["설정"].cell(2, 2)].join("|");
+  sheets["설정"].put(1, 2, "8회차"); sheets["설정"].put(2, 2, "닫힘");
+  at("2026-11-30T07:59:00"); ok(set() === "8회차|닫힘", "월요일 7시 59분에는 그대로");
+  at("2026-11-30T08:02:00"); ok(set() === "9회차|열림", "8시 칸 시작: 9회차로 열림");
+  at("2026-11-30T08:07:00"); ok(set() === "9회차|열림", "같은 칸에서는 회차를 다시 올리지 않음");
+  ok(JSON.parse(ctx.doGet({ parameter: { action: "config" } }).s).open === true, "학생 화면에 열림");
+  sheets["설정"].put(2, 2, "닫힘"); at("2026-11-30T09:00:00"); ok(set() === "9회차|닫힘", "칸 안에서 직접 닫으면 다시 열지 않음");
+  at("2026-11-30T18:31:00"); ok(set() === "9회차|닫힘", "칸 끝난 뒤 닫힘 유지");
+  at("2026-11-30T19:33:00"); ok(set() === "10회차|열림", "저녁 칸: 10회차로 열림");
+  at("2026-11-30T21:02:00"); ok(set() === "10회차|닫힘", "21시 지나면 닫힘");
+  at("2026-12-01T08:01:00"); sheets["설정"].put(1, 2, "특강"); at("2026-12-01T18:35:00");
+  ok(set() === "특강|열림", "선생님이 다른 회차로 바꿔 열었으면 닫지 않음");
+  sheets["설정"].put(1, 2, "11회차"); sheets["설정"].put(2, 2, "닫힘");
+  // 주말: 10시~21시 매시 정각~59분, 매시 새 회차
+  at("2026-12-05T09:59:00"); ok(set() === "11회차|닫힘", "토요일 9시 59분에는 그대로");
+  at("2026-12-05T10:00:00"); ok(set() === "12회차|열림", "토요일 10시 정각: 12회차로 열림");
+  at("2026-12-05T10:30:00"); ok(set() === "12회차|열림", "같은 시간 안에서는 그대로");
+  at("2026-12-05T10:59:00"); ok(set() === "12회차|닫힘", "10시 59분에 닫힘");
+  at("2026-12-05T11:00:00"); ok(set() === "13회차|열림", "11시 정각: 13회차로 열림");
+  at("2026-12-05T12:01:00"); ok(set() === "14회차|열림", "59분 확인을 놓쳐도 다음 정각에 새 회차로 열림");
+  at("2026-12-06T20:00:00"); ok(set() === "15회차|열림", "일요일 20시 칸");
+  at("2026-12-06T20:59:00"); ok(set() === "15회차|닫힘", "일요일 20시 59분에 닫힘");
+  at("2026-12-06T21:00:00"); ok(set() === "15회차|닫힘", "21시 이후에는 열지 않음");
+  sheets["설정"].put(1, 2, "11회차");
+  const r = post({ kind: "auto", key: "test-auto-1111", action: "schedule_off" });
+  ok(r.ok && r.cfg.schedule === "off", "자동 키로 시간표 끄기");
+  at("2026-12-07T08:01:00"); ok(set() === "11회차|닫힘", "꺼 두면 열지 않음");
+  ok(post({ kind: "auto", key: "test-auto-1111", action: "schedule_on" }).cfg.schedule === "on", "자동 키로 시간표 켜기");
+  at("2026-12-07T08:06:00"); ok(set() === "12회차|열림", "다시 켜면 칸 안에서 바로 열림");
+}
+// 밀린 회차 이어 보기(kind:"missing", 제출 makeup)
+{
+  const A = o => post(Object.assign({ kind: "auto", key: "test-auto-1111" }, o)), miss = nm => post({ kind: "missing", name: nm });
+  post({ kind: "auto", key: "test-auto-1111", action: "schedule_off" });
+  A({ action: "open", round: "CBT 1회차", minutes: 60 });
+  post({ kind: "exam", round: "CBT 1회차", name: "갑", score: 50, leaves: 0 });
+  post({ kind: "exam", round: "CBT 1회차", name: "을", score: 60, leaves: 0 });
+  A({ action: "open", round: "CBT 2회차", minutes: 60 });
+  post({ kind: "exam", round: "CBT 2회차", name: "갑", score: 70, leaves: 1 });
+  A({ action: "open", round: "CBT 3회차", minutes: 60 });
+  A({ action: "open", round: "CBT 10회차", minutes: 60 });
+  let m = miss("을");
+  ok(m.ok && m.open && m.rounds.includes("CBT 2회차") && !m.rounds.includes("CBT 1회차") && !m.rounds.includes("CBT 10회차"), "밀린 회차: 본 회차·지금 회차는 빠짐");
+  ok(!m.rounds.includes("CBT 3회차"), "밀린 회차: 아무도 안 본 회차는 빠짐");
+  ok(m.rounds.indexOf("CBT 2회차") < m.rounds.indexOf("8회차"), "밀린 회차: 회차 숫자 차례(2 < 8)");
+  m = miss("병");
+  ok(m.rounds.includes("CBT 1회차") && m.rounds.includes("CBT 2회차") && m.rounds.indexOf("CBT 1회차") < m.rounds.indexOf("CBT 2회차"), "처음 보는 이름은 지난 회차 모두");
+  ok(miss("").error === "bad data", "이름 없이 밀린 회차 요청 거부");
+  let s = post({ kind: "exam", round: "CBT 2회차", name: "을", score: 66, leaves: 2, makeup: 1 });
+  ok(s.ok && s.status === "첫 응시, 보충", "밀린 회차 제출은 첫 응시, 보충");
+  ok(!miss("을").rounds.includes("CBT 2회차"), "보충으로 본 회차는 목록에서 빠짐");
+  s = post({ kind: "exam", round: "CBT 1회차", name: "갑", score: 90, leaves: 0, makeup: 1 });
+  ok(s.ok && s.status === "재응시", "이미 본 회차를 보충으로 내면 재응시");
+  const res = post({ kind: "auto", key: "test-auto-1111", action: "results", round: "CBT 2회차" });
+  ok(res.ok && res.rows.length === 2 && res.rows.find(x => x.score === 66).late === true && res.rows.find(x => x.score === 70).late === false, "자동 결과에 보충 표시");
+  ok(post({ kind: "exam", round: "CBT 10회차", name: "을", score: 80, leaves: 0, makeup: 1 }).status === "첫 응시", "지금 회차는 makeup이 와도 보통 응시");
+  A({ action: "close" });
+  m = miss("병");
+  ok(m.ok && m.open === false && m.rounds.length === 0, "시험이 닫혀 있으면 밀린 회차를 알려 주지 않음");
+  ok(post({ kind: "exam", round: "CBT 1회차", name: "병", score: 40, leaves: 0, makeup: 1 }).status === "첫 응시, 보충, 마감 후", "닫힌 뒤 도착한 보충 제출은 마감 후도 붙음");
+}
 console.log(fails ? `실패 ${fails}건` : "Apps Script 가짜 시트 시험 모두 통과");
 process.exit(fails ? 1 : 0);
