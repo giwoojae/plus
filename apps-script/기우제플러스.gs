@@ -375,6 +375,11 @@ function auto_(ss, d) {
 
 // rounds: 회차마다 첫 응시 수·바뀜 표시(sig)·첫 제출 날짜, 지금 열린 회차
 // results: 한 회차의 첫 응시만 이름·점수(맞음 처리 반영)·탭 이탈
+// 제출 시각 → 'yyyyMMdd'(서울). 못 읽으면 ''
+function day_(v) {
+  const t = v instanceof Date ? v : new Date(v);
+  return isNaN(t) ? '' : Utilities.formatDate(t, 'Asia/Seoul', 'yyyyMMdd');
+}
 function autoResults_(ss, a, want) {
   const cfg = config_(ss);
   const sh = resTab_(ss);
@@ -386,15 +391,14 @@ function autoResults_(ss, a, want) {
     if (!want) return { ok: false, error: 'round' };
     return { ok: true, round: want, rows: first.filter(r => rk(r) === want).map(r => ({
       name: String(r[1]).replace(/^'/, ''), score: Number(r[2]) || 0, leaves: Number(r[3]) || 0,
-      late: String(r[4]).indexOf('보충') >= 0 })) };
+      late: String(r[4]).indexOf('보충') >= 0, date: day_(r[5]) })) };
   }
   const map = {};
   first.forEach(r => {
     const k = rk(r); if (!k) return;
     const m = map[k] || (map[k] = { round: k, count: 0, sum: 0, date: '' });
     m.count++; m.sum += (Number(r[2]) || 0) * 1000 + (Number(r[3]) || 0);
-    const t = r[5] instanceof Date ? r[5] : new Date(r[5]);
-    const ds = isNaN(t) ? '' : Utilities.formatDate(t, 'Asia/Seoul', 'yyyyMMdd');
+    const ds = day_(r[5]);
     if (ds && (!m.date || ds < m.date)) m.date = ds;
   });
   const rounds = Object.keys(map).map(k => ({ round: k, count: map[k].count, sig: map[k].count + ':' + map[k].sum, date: map[k].date }));

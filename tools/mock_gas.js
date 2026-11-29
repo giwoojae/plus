@@ -271,6 +271,7 @@ ok(post({ kind: "admin", pw: "test-pw-0000", action: "status" }).error === "lock
   ok(s.ok && s.status === "재응시", "이미 본 회차를 보충으로 내면 재응시");
   const res = post({ kind: "auto", key: "test-auto-1111", action: "results", round: "CBT 2회차" });
   ok(res.ok && res.rows.length === 2 && res.rows.find(x => x.score === 66).late === true && res.rows.find(x => x.score === 70).late === false, "자동 결과에 보충 표시");
+  ok(res.rows.every(x => /^\d{8}$/.test(x.date)), "자동 결과에 학생별 제출 날짜(yyyyMMdd)");
   ok(post({ kind: "exam", round: "CBT 10회차", name: "을", score: 80, leaves: 0, makeup: 1 }).status === "첫 응시", "지금 회차는 makeup이 와도 보통 응시");
   A({ action: "close" });
   m = miss("병");

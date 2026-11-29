@@ -138,8 +138,9 @@ if ($명령 -eq '점수표') {
     if (-not $state.ContainsKey($name) -and $manual -contains $name) { $state[$name] = $g.sig; Write-Log "$name 손으로 넣은 회차라 건너뜀"; continue }
     $rows = (Invoke-Auto @{ action = 'results'; round = $g.round }).rows
     $inp = [ordered]@{}
-    # 세 번째 값 1 = 보충(밀린 회차 이어 보기로 나중에 본 점수)
-    foreach ($x in $rows) { $k = ($x.name -replace '\s', ''); if ($alias.ContainsKey($k)) { $k = $alias[$k] }; if (-not $inp.Contains($k)) { $inp[$k] = @([int]$x.score, [int]$x.leaves, $(if ($x.late) { 1 } else { 0 })) } }
+    # 세 번째 값 1 = 보충(밀린 회차 이어 보기로 나중에 본 점수), 네 번째 값 = 보충으로 본 날짜(시트가 주면 그 날, 아니면 오늘)
+    $today = Get-Date -Format 'yyyyMMdd'
+    foreach ($x in $rows) { $k = ($x.name -replace '\s', ''); if ($alias.ContainsKey($k)) { $k = $alias[$k] }; if (-not $inp.Contains($k)) { $inp[$k] = if ($x.late) { @([int]$x.score, [int]$x.leaves, 1, $(if ($x.date) { [string]$x.date } else { $today })) } else { @([int]$x.score, [int]$x.leaves, 0) } } }
     $jf = Join-Path $sdir "CBT입력_$name.json"
     [IO.File]::WriteAllText($jf, ($inp | ConvertTo-Json -Compress), $utf8)
     $date = if ($g.date) { $g.date } else { Get-Date -Format 'yyyyMMdd' }
