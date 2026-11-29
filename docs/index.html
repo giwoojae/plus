@@ -742,8 +742,30 @@ function myResults(){
     :`<h2>내 시험 결과</h2><p class="muted">이 기기에서 제출한 시험이 없습니다.</p>`);
   setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}}]);bindPast()}
 function closedScreen(){
-  ecard(`<h2>지금 열린 시험이 없습니다</h2><p class="muted">선생님이 시험을 열면 여기서 시작할 수 있습니다.</p>`+pastHtml(r=>!r.free));
-  setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"새로 확인",f:startExam}]);bindPast()}
+  ecard(`<h2>지금 열린 시험이 없습니다</h2><p class="muted">선생님이 시험을 열면 여기서 시작할 수 있습니다.</p>`+mkFindHtml()+pastHtml(r=>!r.free));
+  setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"새로 확인",f:startExam}]);bindPast();bindMkFind()}
+/* 못 본 회차 찾기(시험이 열려 있든 닫혀 있든): 이름을 넣으면 시트에서 이 이름으로 안 본 지난 회차를 받는다 */
+function mkFindHtml(){
+  if(demo||!SHEET_URL)return "";
+  return `<div class="notice" style="text-align:left"><b>못 본 지난 회차 보기</b><br>못 본 회차는 언제든 이어서 볼 수 있습니다. 점수는 그 회차 점수표에 보충 응시로 들어갑니다.
+    <div class="field" style="margin-top:8px"><label for="mkNm">이름</label><input id="mkNm" maxlength="20" autocomplete="off" value="${esc(lsGet(K_NAME)||"")}" placeholder="이름만 입력"></div>
+    <button class="link" id="mkFind">못 본 회차 찾기</button></div>`}
+function bindMkFind(){
+  const b=$("mkFind");if(!b)return;
+  const go=()=>{const name=$("mkNm").value.replace(/\s+/g," ").trim().slice(0,20);
+    if(!name){$("mkNm").focus();return}
+    lsSet(K_NAME,name);ecard("못 본 회차를 찾는 중…");const my=NAV;
+    tfetch(SHEET_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({kind:"missing",name,ver:VER})},20000)
+      .catch(()=>null).then(j=>{if(my!==NAV)return;
+        if(!j||!j.ok||!Array.isArray(j.rounds)){
+          ecard(`<h2>못 본 회차를 확인하지 못했습니다</h2><p class="muted">인터넷 연결을 확인하고 다시 시도하십시오.</p>`);
+          setAct([{t:"돌아가기",g:1,f:startExam}]);return}
+        MK[name.replace(/\s+/g,"")]={at:Date.now(),list:j.rounds.map(String)};
+        const seen=new Set(EX.recs.filter(r=>!r.free&&r.started).map(r=>r.round));
+        const left=j.rounds.map(String).filter(x=>!seen.has(x));
+        if(!left.length){ecard(`<h2>못 본 지난 회차가 없습니다</h2><p class="muted">${esc(name)}</p>`);setAct([{t:"돌아가기",g:1,f:startExam}]);return}
+        makeupIntro(name,left)})};
+  b.onclick=go;$("mkNm").onkeydown=e=>{if(e.key==="Enter"&&!imeEnter(e)){e.preventDefault();go()}}}
 /* 상시 CBT 안내: 이름을 받지 않고, 시작할 때마다 새 시험지를 만든다. 지난 결과는 '내 시험 결과'에 남는다 */
 function freeIntro(){
   CFG={round:FREE_ROUND,open:true,minutes:FREE_MIN};
@@ -768,7 +790,7 @@ function nameScreen(){
       <li><b>시험 중 다른 화면(다른 앱·탭)으로 나가면 그 횟수가 기록으로 남습니다.</b></li>
       <li>새로고침하거나 화면이 꺼져도 고른 답은 그대로 남습니다. 시간은 계속 흐릅니다.</li>
       <li>제출하면 바로 점수와 문항별 맞음·틀림, 정답, 해설을 볼 수 있습니다. 결과는 이 기기의 '내 시험 결과'에 남습니다.</li>
-      <li>못 본 지난 회차가 있으면 이번 회차를 제출한 뒤 결과 화면에서 밀린 회차를 이어서 볼 수 있습니다.</li>
+      <li>못 본 지난 회차는 이번 회차를 제출한 뒤 결과 화면에서, 또는 시험이 닫혀 있는 시간에 이 화면에서 언제든 이어서 볼 수 있습니다.</li>
     </ul></div>${demo?'<p class="muted">연습 화면입니다. 기록을 보내지 않습니다.</p>':""}`);
   const go=()=>{const name=$("nm").value.replace(/\s+/g," ").trim().slice(0,20);
     if(!name){$("nm").focus();return}
@@ -779,11 +801,11 @@ function nameScreen(){
     resume(rec)};
   $("nm").onkeydown=e=>{if(e.key==="Enter"&&!imeEnter(e)){e.preventDefault();go()}};
   setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"시작",f:go}])}
-/* 밀린 회차 이어 보기: 시험이 열려 있을 때, 결과 화면에서 이 이름으로 못 본 지난 회차를 오래된 것부터 하나씩 본다.
+/* 밀린 회차 이어 보기: 시험이 열려 있든 닫혀 있든, 결과 화면이나 마감 화면에서 이 이름으로 못 본 지난 회차를 오래된 것부터 하나씩 본다.
    시트가 첫 응시 + '보충'으로 받아 그 회차 점수표에 들어간다 */
 const MK={};   // 이름별 밀린 회차(1분 동안 기억)
 function checkMakeup(rec){
-  if(local(rec)||!rec.name||!SHEET_URL||location.hash!=="#exam"||!CFG||!CFG.open)return;
+  if(local(rec)||!rec.name||!SHEET_URL||location.hash!=="#exam")return;
   const key=rec.name.replace(/\s+/g,""),my=NAV,c=MK[key];
   const show=list=>{if(my!==NAV||E!==rec)return;const el=$("mkSt");if(!el)return;
     const seen=new Set(EX.recs.filter(r=>!r.free&&r.started).map(r=>r.round));   // 이 기기에서 이미 본 회차(시트에 아직 안 닿았어도)
@@ -800,18 +822,19 @@ function makeupIntro(name,list){
     <div class="notice"><ul>
       <li>못 본 지난 회차: <b>${list.map(esc).join(", ")}</b></li>
       <li>앞 회차부터 하나씩 봅니다. 한 회차를 제출하면 결과 화면에서 다음 회차로 이어 갈 수 있습니다.</li>
-      <li>회차마다 40문항, 제한 시간은 지금 열린 시험과 같습니다. 시작할 때마다 새 시험지를 만듭니다.</li>
-      <li>점수는 그 회차 점수표에 보충 응시로 들어갑니다. 시험이 열려 있는 시간에만 시작할 수 있습니다.</li>
+      <li>회차마다 40문항, 제한 시간은 선생님이 정한 시험 시간과 같습니다. 시작할 때마다 새 시험지를 만듭니다.</li>
+      <li>점수는 그 회차 점수표에 보충 응시로 들어갑니다. 시험이 닫혀 있는 시간에도 언제든 볼 수 있습니다.</li>
       <li><b>시험 중 다른 화면(다른 앱·탭)으로 나가면 그 횟수가 기록으로 남습니다.</b></li>
     </ul></div>`);
   setAct([{t:"돌아가기",g:1,f:startExam},{t:`${list[0]} 시작`,f:()=>startMakeup(name,list[0])}])}
 function startMakeup(name,round){
   ecard("시험 정보를 확인하는 중…");const my=NAV;
   fetchConfig().then(c=>{if(my!==NAV)return;
-    if(!c||!c.ok||!c.open){
-      ecard(`<h2>지금은 밀린 회차를 볼 수 없습니다</h2><p class="muted">밀린 회차는 시험이 열려 있는 시간에만 시작할 수 있습니다.</p>`);
-      setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"새로 확인",f:startExam}]);return}
-    CFG={round:String(c.round||""),open:true,minutes:Math.max(1,Number(c.minutes)||30)};
+    if(!c||!c.ok){
+      ecard(`<h2>시험 정보를 불러오지 못했습니다</h2><p class="muted">인터넷 연결을 확인하고 다시 시도하십시오.</p>`);
+      setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"다시 시도",f:()=>startMakeup(name,round)}]);return}
+    CFG={round:String(c.round||""),open:!!c.open,minutes:Math.max(1,Number(c.minutes)||30)};
+    if(CFG.open&&round===CFG.round)return startExam();   // 그 사이 이 회차가 지금 회차로 열렸으면 보통 응시로
     const old=EX.recs.find(r=>!r.free&&r.round===round);
     if(old&&old.done)return showReview(old);
     if(old&&old.started)return resume(old);

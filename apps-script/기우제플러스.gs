@@ -166,21 +166,22 @@ function exam_(ss, d) {
     return { ok: false, error: 'bad data' };
   const again = rows.some(r => String(r[0]) === round && norm_(r[1]) === norm_(name));
   const st = [again ? '재응시' : '첫 응시'];
-  // 밀린 회차 이어 보기(kind:"missing"으로 받은 지난 회차): 처음 보는 회차면 '보충'으로 남긴다(첫 응시로 점수표에 들어감)
-  const makeup = !!d.makeup && !current;
+  // 밀린 회차 이어 보기(kind:"missing"으로 받은 지난 회차): 처음 보는 회차면 '보충'으로 남긴다(첫 응시로 점수표에 들어감).
+  // 시험이 닫혀 있어도 언제든 볼 수 있다(닫힌 뒤의 마지막 회차도 지난 회차로 본다). 보충은 '마감 후'를 붙이지 않는다.
+  const makeup = !!d.makeup && (!current || !cfg.open);
   if (makeup && !again) st.push('보충');
-  if (!cfg.open || (!current && !makeup)) st.push('마감 후');
+  if (!makeup && (!cfg.open || !current)) st.push('마감 후');
   const when = d.submitted ? new Date(d.submitted) : new Date();
   sh.appendRow([safe_(round), safe_(name), score, leaves, st.join(', '), isNaN(when) ? new Date() : when, safe_(String(d.browser || '').slice(0, 60)), sid, marks, '', '', '']);
   return { ok: true, status: st.join(', '), sid: sid };
 }
 // 밀린 회차: 결과 탭에 첫 응시가 있는 지난 회차 가운데 이 이름으로 낸 줄이 없는 회차(오래된 것부터).
-// 시험이 열려 있을 때만 알려 준다(집에서 닫힌 시간에 몰아 보지 않게). 돌려주는 것은 회차 이름뿐이다.
+// 시험이 닫혀 있어도 알려 준다(언제든 보충 응시). 열려 있으면 지금 회차는 빼고, 닫혀 있으면 마지막 회차도 넣는다.
+// 돌려주는 것은 회차 이름과 제한 시간뿐이다.
 function missing_(ss, d) {
   const name = norm_(String(d.name || '').slice(0, 40));
   if (!name) return { ok: false, error: 'bad data' };
   const cfg = config_(ss);
-  if (!cfg.open) return { ok: true, open: false, rounds: [] };
   const sh = resTab_(ss);
   const n = sh.getLastRow();
   const rows = n >= 2 ? sh.getRange(2, 1, n - 1, 5).getValues() : [];
@@ -192,9 +193,9 @@ function missing_(ss, d) {
     if (String(r[4]).indexOf('첫 응시') >= 0) all[k] = true;
     if (norm_(r[1]) === name) mine[k] = true;
   });
-  const list = Object.keys(all).filter(k => k !== cfg.round && !mine[k] && (!cur || num(k) < cur))
+  const list = Object.keys(all).filter(k => !mine[k] && (cfg.open ? k !== cfg.round && (!cur || num(k) < cur) : (!cur || num(k) <= cur)))
     .sort((a, b) => num(a) - num(b) || (a < b ? -1 : a > b ? 1 : 0));
-  return { ok: true, open: true, round: cfg.round, rounds: list.slice(0, 50) };
+  return { ok: true, open: cfg.open, round: cfg.round, minutes: cfg.minutes, rounds: list.slice(0, 50) };
 }
 // 결과 탭(예전 판이면 새 칸 제목을 채운다)
 function resTab_(ss) {

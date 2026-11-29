@@ -274,8 +274,11 @@ ok(post({ kind: "admin", pw: "test-pw-0000", action: "status" }).error === "lock
   ok(post({ kind: "exam", round: "CBT 10회차", name: "을", score: 80, leaves: 0, makeup: 1 }).status === "첫 응시", "지금 회차는 makeup이 와도 보통 응시");
   A({ action: "close" });
   m = miss("병");
-  ok(m.ok && m.open === false && m.rounds.length === 0, "시험이 닫혀 있으면 밀린 회차를 알려 주지 않음");
-  ok(post({ kind: "exam", round: "CBT 1회차", name: "병", score: 40, leaves: 0, makeup: 1 }).status === "첫 응시, 보충, 마감 후", "닫힌 뒤 도착한 보충 제출은 마감 후도 붙음");
+  ok(m.ok && m.open === false && m.rounds.includes("CBT 1회차") && m.rounds.includes("CBT 10회차") && m.minutes === 60, "닫혀 있어도 밀린 회차를 알려 줌(마지막 회차 포함)");
+  ok(!miss("을").rounds.includes("CBT 10회차"), "닫힌 뒤에도 본 회차는 빠짐");
+  ok(post({ kind: "exam", round: "CBT 1회차", name: "병", score: 40, leaves: 0, makeup: 1 }).status === "첫 응시, 보충", "닫힌 시간의 보충 제출은 첫 응시, 보충(마감 후 없음)");
+  ok(post({ kind: "exam", round: "CBT 10회차", name: "병", score: 44, leaves: 0, makeup: 1 }).status === "첫 응시, 보충", "닫힌 뒤 마지막 회차도 보충으로 받음");
+  ok(post({ kind: "exam", round: "CBT 10회차", name: "정", score: 30, leaves: 0 }).status === "첫 응시, 마감 후", "보충이 아닌 늦은 제출은 그대로 마감 후");
 }
 // 공개 점수표(auto board_put·board_code, 학생 kind:"board")
 {
