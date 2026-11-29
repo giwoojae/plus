@@ -1087,7 +1087,7 @@ function home(){
     <button class="home-go" id="goLearn"><b>학습</b><small>문제은행 ${DB.questions.length}문항을 한 문제씩 무작위로 풉니다. 기록은 이 기기에만 남습니다.</small></button>
     <button class="home-go" id="goExam"><b>시험(CBT)</b><small>선생님이 연 모의고사를 봅니다. 크롬에서만 볼 수 있습니다.</small></button>
     <button class="home-go" id="goFree"><b>상시 CBT</b><small>언제든 혼자 보는 자습용 모의고사입니다. 점수는 선생님께 보내지 않습니다.</small></button>
-    <button class="home-go" id="goBoard"><b>점수표</b><small>산기 모의고사와 CBT 회차별 점수를 봅니다.</small></button>${[K_EXAM,K_FREE].some(k=>((lsGet(k)||{}).recs||[]).some(r=>r&&r.done))?`<button class="home-go" id="goRes"><b>내 시험 결과</b><small>이 기기에서 제출한 시험의 점수, 정답, 해설을 다시 봅니다.</small></button>`:""}</div>`;
+    <button class="home-go" id="goBoard"><b>점수표</b><small>CBT 회차별 점수를 이름으로 찾아봅니다.</small></button>${[K_EXAM,K_FREE].some(k=>((lsGet(k)||{}).recs||[]).some(r=>r&&r.done))?`<button class="home-go" id="goRes"><b>내 시험 결과</b><small>이 기기에서 제출한 시험의 점수, 정답, 해설을 다시 봅니다.</small></button>`:""}</div>`;
   $("goLearn").onclick=()=>{location.hash="learn"};$("goExam").onclick=()=>{location.hash="exam"};$("goFree").onclick=()=>{location.hash="exam-free"};$("goBoard").onclick=()=>{location.hash="scores"};if($("goRes"))$("goRes").onclick=()=>{location.hash="exam-results"}}
 /* 점수표(#scores): 학교 PC가 시트에 올린 통합 점수표를 받아 그대로 보여 준다.
    점수표는 공개 저장소에 두지 않는다(학생 이름이 들어 있음). 선생님 결정(2026-11-29)으로 반 코드 입력 없이 누구나 본다.
