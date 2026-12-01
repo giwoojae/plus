@@ -172,8 +172,8 @@ main{max-width:640px;margin:0 auto;padding:12px 16px calc(120px + env(safe-area-
 .qnav button.has{background:var(--chip);border-color:var(--chip)}
 .qnav button.now{border-color:var(--pri)}
 .qnav button.flag{border-color:var(--mid);color:var(--mid);box-shadow:inset 0 -5px 0 var(--mid)}
-.meta .flagBtn{margin-left:auto;border:1.5px solid var(--line);background:var(--card);color:var(--sub);border-radius:6px;padding:2px 10px;font-size:13px;font-weight:600;cursor:pointer}
-.meta .flagBtn.on{background:var(--mid-bg);border-color:var(--mid);color:var(--mid)}
+.meta .flagBtn,.rv .h .flagBtn{margin-left:auto;border:1.5px solid var(--line);background:var(--card);color:var(--sub);border-radius:6px;padding:2px 10px;font-size:13px;font-weight:600;cursor:pointer}
+.meta .flagBtn.on,.rv .h .flagBtn.on{background:var(--mid-bg);border-color:var(--mid);color:var(--mid)}
 .qnav button.ok{background:var(--ok-bg);border-color:var(--ok-bg);color:var(--ok)}
 .qnav button.no{background:var(--no-bg);border-color:var(--no-bg);color:var(--no)}
 .notice{background:var(--box);border-radius:12px;padding:12px 14px;font-size:15px;margin:14px 0 0}
@@ -997,6 +997,10 @@ function toggleSelf(rec,i,on){
   rec.score=examResult(BYID,rec).score;rec.fixPending=!local(rec);rec.fixErr="";rec.fixSeq=Date.now();esave();
   if(on&&!local(rec)&&BYID[rec.items[i].id])suggestAnswer(BYID[rec.items[i].id],r0.mine,"시험 단답형");
   showReview(rec,i)}
+/* 결과 화면의 다시 보기 표시: 시험 중 표시(rec.flag)를 이어 쓰고, 제출 뒤에도 켜고 끌 수 있다. 기기에만 남고 시트로 보내지 않는다 */
+const revFlag=(rec,i)=>Array.isArray(rec.flag)&&rec.flag.includes(i);
+const flagBtnRev=(rec,i)=>`<button class="flagBtn rflag${revFlag(rec,i)?" on":""}" data-rflag="${i}" aria-pressed="${revFlag(rec,i)}">${revFlag(rec,i)?"다시 볼 문항":"다시 보기 표시"}</button>`;
+function toggleRevFlag(rec,i){const f=Array.isArray(rec.flag)?rec.flag.slice():[];const k=f.indexOf(i);if(k<0)f.push(i);else f.splice(k,1);rec.flag=f.sort((x,y)=>x-y);esave();return k<0}
 /* 시험 결과: 제출 직후와 '내 시험 결과'에서 같은 화면(SPEC_1124 D) */
 function showReview(rec,at){
   E=rec;clearInterval(timer);
@@ -1009,17 +1013,17 @@ function showReview(rec,at){
     <p class="muted">맞힌 문항 ${r.ok.filter(Boolean).length} / ${rec.items.length}</p>
     <p class="muted" id="sendSt">${sendTxt}</p><p class="muted" id="fixSt">${rec.fixErr?esc(rec.fixErr):""}</p><div id="mkSt"></div></div>`;
   if(r.rows.some(x=>x.selfable))h+=`<p class="muted">단답형 답이 뜻은 맞는데 표기가 달라 틀림이 되었으면 '맞음으로 표시'를 누르십시오. ${local(rec)?"점수가 바로 고쳐집니다":"점수가 바로 고쳐지고 선생님 시트에도 기록됩니다"}. 계산형은 고칠 수 없습니다.</p>`;
-  h+=`<p class="muted">번호를 누르면 그 문항으로 갑니다.</p>`;
-  h+=`<div class="qnav" style="margin:12px 0">${rec.items.map((_,i)=>`<button class="${r.ok[i]?"ok":"no"}" data-go="${i}" aria-label="${i+1}번 ${r.ok[i]?"맞음":"틀림"}">${i+1}</button>`).join("")}</div>`;
+  h+=`<p class="muted">번호를 누르면 그 문항으로 갑니다. 문항마다 '다시 보기 표시'를 누르면 노란 테두리로 남습니다(시험 중에 표시한 문항도 그대로 보입니다).</p>`;
+  h+=`<div class="qnav" style="margin:12px 0">${rec.items.map((_,i)=>`<button class="${r.ok[i]?"ok":"no"}${revFlag(rec,i)?" flag":""}" data-go="${i}" aria-label="${i+1}번 ${r.ok[i]?"맞음":"틀림"}${revFlag(rec,i)?", 다시 볼 문항":""}">${i+1}</button>`).join("")}</div>`;
   h+=rec.items.map((it,i)=>{const q=BYID[it.id];
-    if(!q)return `<div class="rv" id="rv${i}"><div class="h"><b class="${r.ok[i]?"ok":"no"}">${i+1}번 ${r.ok[i]?"맞음":"틀림"}</b><span>${r.rows[i].pts} / ${r.rows[i].max}점</span></div><p class="muted">이 문항은 문제은행에서 바뀌어 다시 볼 수 없습니다.</p>${r.rows[i].mine!=null?`<div class="mine">내 답: ${esc(String(r.rows[i].mine))}</div>`:""}${r.rows[i].selfable?`<button class="selfbtn${r.rows[i].self?" undo":""}" data-self="${i}">${r.rows[i].self?"되돌리기":"맞음으로 표시"}</button>`:""}</div>`;
+    if(!q)return `<div class="rv" id="rv${i}"><div class="h"><b class="${r.ok[i]?"ok":"no"}">${i+1}번 ${r.ok[i]?"맞음":"틀림"}</b><span>${r.rows[i].pts} / ${r.rows[i].max}점</span>${flagBtnRev(rec,i)}</div><p class="muted">이 문항은 문제은행에서 바뀌어 다시 볼 수 없습니다.</p>${r.rows[i].mine!=null?`<div class="mine">내 답: ${esc(String(r.rows[i].mine))}</div>`:""}${r.rows[i].selfable?`<button class="selfbtn${r.rows[i].self?" undo":""}" data-self="${i}">${r.rows[i].self?"되돌리기":"맞음으로 표시"}</button>`:""}</div>`;
     const v=view(q,it),a=r.rows[i].mine;
     let mine="(비움)";
     if(a!=null){if(q.t==="4지선다"&&typeof a==="number"&&v.choices)mine=`${CIRC[a]} ${v.choices[a]}`;
       else if(q.t==="연결형"&&Array.isArray(a))mine=a.map((j,k)=>`${CIRC[k]}-${j==null?"?":PAIR[j]}`).join(", ");
       else mine=String(a)}
     const row=r.rows[i],sb=row.selfable?`<button class="selfbtn${row.self?" undo":""}" data-self="${i}">${row.self?"되돌리기":"맞음으로 표시"}</button>`:"";
-    return `<div class="rv" id="rv${i}"><div class="h"><b class="${r.ok[i]?"ok":"no"}">${i+1}번 ${row.self?"스스로 맞음 처리":r.ok[i]?"맞음":"틀림"}</b><span>${esc(q.t)} · ${r.rows[i].pts} / ${r.rows[i].max}점</span></div>
+    return `<div class="rv" id="rv${i}"><div class="h"><b class="${r.ok[i]?"ok":"no"}">${i+1}번 ${row.self?"스스로 맞음 처리":r.ok[i]?"맞음":"틀림"}</b><span>${esc(q.t)} · ${r.rows[i].pts} / ${r.rows[i].max}점</span>${flagBtnRev(rec,i)}</div>
       <div class="stem" style="font-size:16px">${md(v.stem)}</div>${figHtml(q)}
       ${v.choices?`<ul>${v.choices.map((c,k)=>`<li>${CIRC[k]} ${inline(c)}</li>`).join("")}</ul>`:""}
       ${q.t==="연결형"?`<div class="right-list">${q.left.map((l,k)=>`<div><b>${CIRC[k]}</b><span>${inline(l)}</span></div>`).join("")}${q.right.map((x,k)=>`<div><b>${PAIR[k]}</b><span>${inline(x)}</span></div>`).join("")}</div>`:""}
@@ -1028,6 +1032,9 @@ function showReview(rec,at){
       <details${r.ok[i]?"":" open"}><summary>해설</summary>${exHtml(q,v,{noAns:true})}</details></div>`}).join("");
   ecard(h);
   $("main").querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>$("rv"+b.dataset.go).scrollIntoView({behavior:"smooth"}));
+  $("main").querySelectorAll("[data-rflag]").forEach(b=>b.onclick=()=>{const i=+b.dataset.rflag,on=toggleRevFlag(rec,i);
+    b.classList.toggle("on",on);b.setAttribute("aria-pressed",on);b.textContent=on?"다시 볼 문항":"다시 보기 표시";
+    const g=$("main").querySelector(`[data-go="${i}"]`);if(g)g.classList.toggle("flag",on)});
   $("main").querySelectorAll("[data-self]").forEach(b=>b.onclick=()=>{const i=+b.dataset.self;toggleSelf(rec,i,!(rec.self||[]).includes(i))});
   if(at!=null&&$("rv"+at))$("rv"+at).scrollIntoView({block:"center"});
   setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"내 시험 결과",f:()=>{if(location.hash==="#exam-results")myResults();else location.hash="exam-results"}}]);

@@ -47,10 +47,11 @@ const PW_FAIL_LIMIT = 10;     // 10분 안에 비밀번호를 이만큼 틀리�
 // 교사 비밀번호와 따로 둔다(비밀번호·기록표 만들기·신고 목록은 못 본다). 공개 저장소에는 비워 둔다.
 const AUTO_KEY_INIT = '';
 // 자동 시간표: 이 시간 동안 시험을 연다(시작 시각 포함, 끝 시각에 닫음). 시각은 서울 기준, 1분마다 확인한다.
-// 평일은 월~금(공휴일 구분 없음), 주말은 토·일 10시~21시 매시 정각~59분.
+// 평일은 월~금(공휴일 구분 없음) 8시~21시, 주말은 토·일 10시~21시. 둘 다 매시 정각에 열고 59분에 닫는다.
 // 칸이 시작될 때마다 지금 회차의 숫자를 1 올린 새 회차로 연다(8회차 → 9회차). 제한 시간은 설정 탭 B3를 그대로 쓴다.
-const AUTO_SLOTS_WEEKDAY = [['08:00', '18:30'], ['19:30', '21:00']];
-const AUTO_SLOTS_WEEKEND = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map(h => { const p = ('0' + h).slice(-2); return [p + ':00', p + ':59']; });
+const hourly_ = hs => hs.map(h => { const p = ('0' + h).slice(-2); return [p + ':00', p + ':59']; });
+const AUTO_SLOTS_WEEKDAY = hourly_([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+const AUTO_SLOTS_WEEKEND = hourly_([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
 const AUTO_EVERY_MIN = 1;
 
 /* ---------- 공통 ---------- */
@@ -438,7 +439,7 @@ function 자동시간표_켜기() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === '자동시간표_확인').forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('자동시간표_확인').timeBased().everyMinutes(AUTO_EVERY_MIN).create();
   PropertiesService.getScriptProperties().setProperty('AUTO_SCHEDULE', 'on');
-  Logger.log('자동 시간표를 켰습니다: 평일 ' + AUTO_SLOTS_WEEKDAY.map(s => s.join('~')).join(', ') + ' / 주말 10시~21시 매시 정각~59분');
+  Logger.log('자동 시간표를 켰습니다: 평일 8시~21시, 주말 10시~21시 매시 정각~59분');
 }
 function 자동시간표_끄기() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === '자동시간표_확인').forEach(t => ScriptApp.deleteTrigger(t));
