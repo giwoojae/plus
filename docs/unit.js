@@ -3,12 +3,13 @@
    - 묶음: 길이(m·mm·μm), 시간(분·초, 회전수와 시간), 속도(m/min·mm/min), 부피(cm³·mm³), 곱해서 생기는 단위(mm/rev×rpm 등)
    - 형태: 바로 환산(숫자 입력, 1% 오차 허용), 곱한 결과의 단위(단추), 환산 계수(×1000 ÷1000 ×60 ÷60 단추),
      판 끝 '이어 풀기'(기출 계산형 한 문제를 단위만 따라가며 단계별로 푼다, π=3.14)
-   - 한 판 10문제, 숫자는 매번 새로 뽑는다(기출에 나오는 크기 범위). 기록은 이 기기에만 남고 시트로 보내지 않는다.
-   - 환산표를 보고 맞힌 문항은 따로 센다. 틀린 문제 다시 풀기는 점수에 더하지 않는다.
+   - 학습 화면처럼 한 문제씩 끝없이 낸다(2026-12-01 선생님: 테스트 느낌 대신 문제은행 느낌). 숫자는 매번 새로 뽑는다.
+   - 10문제마다 이어 풀기, 틀린 문항은 몇 문제 뒤 같은 숫자로 다시 풀기. 기록은 이 기기에만 남고 시트로 보내지 않는다.
+   - 환산표를 보고 맞힌 문항은 따로 센다. 다시 풀기는 기록에 더하지 않는다.
    index.html 의 도구($, esc, md, inline, setAct, rint, shuffled, lsGet, lsSet, toast, openSheet, closeSheet, sheetTop, clearAuto, timer, E, NAV)를 쓴다. */
 "use strict";
-const K_UNIT = "gwp_unit1", UN_N = 10;
-let UQ = null;   // {r: 지금 판, stat: {묶음: {n, ok, okh}}}
+const K_UNIT = "gwp_unit2";
+let UQ = null;   // {sc: 범위, cur: 지금 문항, count: 낸 문항 수, retry: 다시 낼 문항, recent: 최근 지문, stat: {묶음: {n, ok, okh}}}
 const UG = [
   {k:"len", t:"길이", d:"m와 mm, mm와 μm"},
   {k:"time", t:"시간", d:"분과 초, 회전수와 시간"},
@@ -225,40 +226,49 @@ const UCHAIN = {
       ustep("0.2[mm/rev] ÷ 2[날]의 단위는?","mm/날",["1회전에 가는 거리를 날 수로 나누면 날 하나가 가는 거리다."]),
       nstep("날 1개의 이송은 몇 mm/날인가?",0.1,"mm/날",["- 0.2 ÷ 2 = 0.1 mm/날"],[[0.2,"날 수로 나누지 않았다"],[0.4,"날 수를 곱했다"]])]})]};
 
-/* 한 판 만들기: 묶음 하나면 바로 환산 4·환산 계수 3·단위 2 + 이어 풀기 1, 전체 섞기는 묶음을 고르게 돌린다 */
-function unBuild(g){
-  const gs=g==="all"?UG.map(x=>x.k):[g],items=[],seen=new Set();
-  const plan=g==="all"?shuffled(gs.concat(gs)).slice(0,UN_N-1).map(k=>[k,upick(["num","num","fac","unit"])])
-    :shuffled(["num","num","num","num","fac","fac","fac","unit","unit"]).map(t=>[g,t]);
-  // 같은 문제가 두 번 나오지 않게 한다. 그 종류(계수·단위)의 문제가 바닥나면 숫자가 바뀌는 바로 환산으로 채운다
-  for(const [k,t] of plan){let got=false;
-    for(let tries=0;tries<80&&!got;tries++){const it=upick(UGEN[k][tries<40?t:"num"])();if(seen.has(it.intro))continue;seen.add(it.intro);items.push(it);got=true}}
-  items.push(upick(UCHAIN[upick(gs)])());
-  return {g,items,i:0,res:[],retry:false}}
-
-/* ---------- 저장 ---------- */
-function unLoad(){const d=lsGet(K_UNIT)||{};return {r:d.r||null,stat:d.stat||{}}}
+/* ---------- 문제은행처럼 한 문제씩 ----------
+   학습 화면과 같이 판·점수 없이 한 문제씩 끝없이 낸다. 범위(전체 또는 묶음 하나)는 위쪽 단추로 바꾼다.
+   10문제마다 한 번 이어 풀기를 낸다. 틀린 문항은 같은 숫자로 몇 문제 뒤에 '다시 풀기'로 다시 나온다(맞힐 때까지).
+   기록(묶음별 푼 수·맞은 수·환산표 보고 맞은 수)은 처음 푼 문항만 센다. */
+const UN_GAP = 4, UN_CHAIN = 10;
+function unLoad(){return Object.assign({sc:"all",cur:null,count:0,retry:[],recent:[],stat:{}},lsGet(K_UNIT)||{})}
 let unWarned=false;
 function unSave(){if(!lsSet(K_UNIT,UQ)&&!unWarned){unWarned=true;alert("이 기기에 기록을 저장하지 못했습니다. 저장 공간이 부족하거나 사생활 보호 모드일 수 있습니다.")}}
-const unFinished=r=>!r||!r.items||r.i>=r.items.length;
-
-/* ---------- 화면 ---------- */
+const unGroups=()=>UQ.sc==="all"?UG.map(x=>x.k):[UQ.sc];
+function unMake(){
+  const gs=unGroups();
+  if(UQ.count%UN_CHAIN===0)return upick(UCHAIN[upick(gs)])();
+  const recent=new Set(UQ.recent);
+  for(let tries=0;tries<60;tries++){
+    const g=upick(gs),t=upick(["num","num","num","num","fac","fac","fac","unit","unit"]);
+    const it=upick(UGEN[g][tries<40?t:"num"])();if(!recent.has(it.intro))return it}
+  return upick(UGEN[upick(gs)].num)()}
+function unNext(){
+  UQ.count++;
+  const gs=new Set(unGroups()),i=UQ.retry.findIndex(x=>x.due<=UQ.count&&gs.has(x.item.g));
+  let item,re=false;
+  if(i>=0){item=UQ.retry[i].item;UQ.retry.splice(i,1);re=true}
+  else{item=unMake();UQ.recent=UQ.recent.concat(item.intro).slice(-8)}
+  UQ.cur={item,re,st:[],hint:false};unSave();window.scrollTo(0,0);unShow()}
 function startUnit(){
-  clearAuto();clearInterval(timer);E=null;$("hdr").innerHTML="";setAct([]);
-  UQ=unLoad();unMenu()}
-function unMenu(){
-  const r=UQ.r,line=k=>{const s=UQ.stat[k];return s&&s.n?`지금까지 ${s.n}문제 중 ${s.ok+s.okh}문제 맞음${s.okh?`(환산표 보고 ${s.okh})`:""}`:"아직 풀지 않았습니다"};
-  let h=`<div class="home"><h1>단위 환산 연습</h1><p>기우제반 계산 문제에 나오는 단위만 연습합니다. 한 판은 ${UN_N}문제이고 마지막은 문제은행의 계산 문제 하나를 단위만 따라가며 푸는 이어 풀기입니다.</p>`;
-  if(!unFinished(r))h+=`<button class="home-go" id="unGoOn"><b>풀던 판 이어 풀기</b><small>${r.g==="all"?"전체 섞기":esc(UGT[r.g])} · ${r.items.length}문제 중 ${r.i+1}번부터${r.retry?" · 틀린 문제 다시 풀기":""}</small></button>`;
-  else if(r&&r.items&&r.items.length)h+=`<button class="home-go" id="unLast"><b>지난 판 결과 보기</b><small>${r.g==="all"?"전체 섞기":esc(UGT[r.g])} · 틀린 문제를 다시 풀 수 있습니다</small></button>`;
-  h+=`<button class="home-go" data-ug="all"><b>전체 섞기</b><small>다섯 묶음을 고르게 섞어 냅니다.</small></button>`;
-  h+=UG.map(g=>`<button class="home-go" data-ug="${g.k}"><b>${esc(g.t)}</b><small>${esc(g.d)} · ${line(g.k)}</small></button>`).join("");
-  h+=`</div><div class="foot"><button id="unTbl">환산표 보기</button> · <button id="unReset">기록 지우기</button> · <button id="unHome">처음 화면</button></div>`;
-  $("main").innerHTML=h;window.scrollTo(0,0);setAct([]);
-  if($("unGoOn"))$("unGoOn").onclick=unShow;if($("unLast"))$("unLast").onclick=unDone;
-  $("main").querySelectorAll("[data-ug]").forEach(b=>b.onclick=()=>{if(!unFinished(UQ.r)&&!confirm("풀던 판이 있습니다. 새 판을 시작하면 풀던 판은 사라집니다. 시작하시겠습니까?"))return;UQ.r=unBuild(b.dataset.ug);unSave();unShow()});
-  $("unTbl").onclick=()=>unTable(false);$("unHome").onclick=()=>{location.hash=""};
-  $("unReset").onclick=()=>{if(!confirm("단위 환산 연습 기록을 모두 지우시겠습니까?"))return;UQ={r:null,stat:{}};unSave();unMenu()}}
+  clearAuto();clearInterval(timer);E=null;setAct([]);
+  UQ=unLoad();if(UQ.sc!=="all"&&!UGT[UQ.sc])UQ.sc="all";
+  if(UQ.cur&&UQ.cur.item&&UQ.cur.st.length<UQ.cur.item.steps.length)unShow();else unNext()}
+function unHeader(){
+  $("hdr").innerHTML=`<button class="scope" id="unScope" aria-label="출제 범위 바꾸기"><span class="scope-txt"><span class="scope-k">단위 환산 · 출제 범위</span><b>${UQ.sc==="all"?"전체":esc(UGT[UQ.sc])}</b></span><span class="scope-go">바꾸기<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></span></button>`;
+  $("unScope").onclick=unScopeSheet}
+function unScopeSheet(){
+  const line=k=>{const s=UQ.stat[k];return s&&s.n?`${s.n}문제 중 ${s.ok+s.okh} 맞음`:"아직 안 풀었음"};
+  const tot=Object.values(UQ.stat).reduce((a,s)=>({n:a.n+s.n,ok:a.ok+s.ok+s.okh}),{n:0,ok:0});
+  const b=(k,label,small)=>`<button type="button" class="${UQ.sc===k?"sel":""}" data-usc="${k}"><span>${esc(label)}</span><small>${esc(small)}</small>${CHECK}</button>`;
+  let h=sheetTop("출제 범위");
+  h+=`<div class="grid">${b("all","전체",tot.n?`${tot.n}문제 중 ${tot.ok} 맞음`:"다섯 묶음 섞기")}${UG.map(g=>b(g.k,g.t,line(g.k))).join("")}</div>`;
+  h+=`<p class="muted">맞은 수에는 환산표를 보고 맞힌 문제도 들어 있습니다. 다시 풀기로 나온 문제는 세지 않습니다.</p>`;
+  openSheet(h,"출제 범위");
+  $("sheet").querySelectorAll("button[data-usc]").forEach(x=>x.onclick=()=>{const k=x.dataset.usc;closeSheet();if(k===UQ.sc)return;
+    // 풀던 다시 풀기 문항을 두고 범위를 바꾸면 예약을 되살린다
+    if(UQ.cur&&UQ.cur.re&&UQ.cur.st.length<UQ.cur.item.steps.length)UQ.retry.push({item:UQ.cur.item,due:UQ.count});
+    UQ.sc=k;UQ.count=Math.ceil(UQ.count/UN_CHAIN)*UN_CHAIN;unNext()})}
 const UTABLE=["| 바꾸기 | 하는 일 |","|---|---|",
   "| mm → m | ÷ 1000 |","| m → mm | × 1000 |","| μm → mm | ÷ 1000 |","| mm → μm | × 1000 |",
   "| 분 → 초 | × 60 |","| 초 → 분 | ÷ 60 |",
@@ -267,31 +277,46 @@ const UTABLE=["| 바꾸기 | 하는 일 |","|---|---|",
   "","| 곱하고 나누기 | 남는 단위 |","|---|---|","| mm/rev × rpm | mm/min |","| mm/날 × 날 수 × rpm | mm/min |","| π × D[mm] × N[rpm] | mm/min |",
   "| 피치[mm] × rpm | mm/min |","| mm/min ÷ rpm | mm/rev |","| 회전수 ÷ rpm | 분 |","| mm ÷ mm/min | 분 |","| mm × mm × mm/min | mm³/min |"];
 /* 환산표: 문제를 푸는 도중에 열면 그 문항을 '환산표 봄'으로 표시한다 */
-function unTable(mark){
-  if(mark){const r=UQ.r,res=r.res[r.i]||(r.res[r.i]={st:[],hint:false});if(res.st.length<r.items[r.i].steps.length&&!res.hint){const keep=$("uin")?$("uin").value:null;res.hint=true;unSave();unShow();if(keep!=null&&$("uin"))$("uin").value=keep}}
+function unTable(){
+  const c=UQ.cur;
+  if(c&&c.st.length<c.item.steps.length&&!c.hint){const keep=$("uin")?$("uin").value:null;c.hint=true;unSave();unShow();if(keep!=null&&$("uin"))$("uin").value=keep}
   if($("uin"))$("uin").blur();
   openSheet(sheetTop("환산표")+`<div class="ex">${md(UTABLE)}</div><p class="muted">작은 단위에서 큰 단위로 가면 숫자가 작아지므로 나누고, 큰 단위에서 작은 단위로 가면 곱합니다.</p>`,"환산표")}
+const UKIND={num:"바로 환산",fac:"환산 계수",unit:"결과 단위"};
 function unShow(){
-  const r=UQ.r;if(unFinished(r))return unDone();
-  const it=r.items[r.i],res=r.res[r.i]||{st:[],hint:false},done=res.st.length>=it.steps.length;
-  let h=`<div class="card"><div class="meta"><span>${esc(UGT[it.g])}</span><span>${r.items.length}문제 중 ${r.i+1}번</span>${it.chain?`<span class="re">이어 풀기</span>`:""}${r.retry?"<span>다시 풀기</span>":""}${res.hint?"<span>환산표 봄</span>":""}</div>`;
+  unHeader();
+  const c=UQ.cur,it=c.item,done=c.st.length>=it.steps.length;
+  let h=`<div class="card"><div class="meta"><span>${esc(UGT[it.g])}</span><span>${it.chain?"이어 풀기":UKIND[it.steps[0].k]}</span>${c.re?'<span class="re">다시 풀기</span>':""}${c.hint?"<span>환산표 봄</span>":""}</div>`;
   h+=`<div class="stem">${md(it.intro)}</div>`;
-  it.steps.forEach((s,j)=>{if(j>res.st.length)return;
-    const a=res.st[j];h+=`<div class="ustep">${it.steps.length>1?`<div class="up"><b>${j+1}단계</b> ${inline(s.p)}</div>`:""}`;
+  it.steps.forEach((s,j)=>{if(j>c.st.length)return;
+    const a=c.st[j];h+=`<div class="ustep">${it.steps.length>1?`<div class="up"><b>${j+1}단계</b> ${inline(s.p)}</div>`:""}`;
     if(s.k==="num")h+=`<div class="inp"><input id="${a?"":"uin"}" inputmode="decimal" autocomplete="off" placeholder="숫자 입력" ${a?`value="${esc(a.v)}" disabled`:""}><span class="unit">${esc(s.u)}</span></div>`;
-    else h+=`<div class="ugrid">${s.ch.map(c=>`<button class="btn${a?(c===s.a?" ok":c===a.v?" no":""):""}" data-uc="${esc(c)}"${a?" disabled":""}>${esc(c)}</button>`).join("")}</div>`;
+    else h+=`<div class="ugrid">${s.ch.map(x=>`<button class="btn${a?(x===s.a?" ok":x===a.v?" no":""):""}" data-uc="${esc(x)}"${a?" disabled":""}>${esc(x)}</button>`).join("")}</div>`;
     if(a)h+=unFb(s,a);
     h+=`</div>`});
-  h+=`</div><div class="foot"><button id="unMenuBtn">묶음 고르기</button> · <button id="unHome">처음 화면</button></div>`;
+  h+=`</div><div class="foot"><button id="unReset">기록 지우기</button> · <button id="unHome">처음 화면</button></div>`;
   $("main").innerHTML=h;
-  $("unMenuBtn").onclick=unMenu;$("unHome").onclick=()=>{location.hash=""};
+  $("unHome").onclick=()=>{location.hash=""};
+  $("unReset").onclick=()=>{if(!confirm("단위 환산 연습 기록을 모두 지우시겠습니까?"))return;const sc=UQ.sc;UQ=unLoad();UQ.sc=sc;UQ.cur=null;UQ.count=0;UQ.retry=[];UQ.recent=[];UQ.stat={};unNext()};
   $("main").querySelectorAll("[data-uc]:not([disabled])").forEach(b=>b.onclick=()=>unAnswer(b.dataset.uc));
-  const tbl={t:"환산표",g:1,f:()=>unTable(true)};
-  if(done){const last=r.i+1>=r.items.length;setAct([tbl,{t:last?"결과 보기":"다음 문제",f:()=>{r.i++;unSave();window.scrollTo(0,0);unShow()}}]);return}
-  const s=it.steps[res.st.length],el=$("uin");
+  const tbl={t:"환산표",g:1,f:unTable};
+  if(done){setAct([tbl,{t:"다음 문제",f:unNext}]);return}
+  const s=it.steps[c.st.length],el=$("uin");
   if(s.k==="num"&&el){const go=()=>{const v=el.value.trim();if(v)unAnswer(v)};
     el.onkeydown=e=>{if(e.key==="Enter"&&!imeEnter(e)){e.preventDefault();go()}};setAct([tbl,{t:"제출",f:go}]);el.focus({preventScroll:true})}
   else setAct([tbl])}
+function unAnswer(v){
+  const c=UQ.cur,it=c.item;
+  if(c.st.length>=it.steps.length)return;
+  const s=it.steps[c.st.length];let ok;
+  if(s.k==="num"){if(isNaN(uparse(v))){alert("숫자만 입력하십시오. 소수점은 . 으로 씁니다.");return}ok=uok(s.a,v)}
+  else ok=v===s.a;
+  c.st.push({v:String(v),ok});
+  if(c.st.length>=it.steps.length){c.ok=c.st.every(x=>x.ok);
+    if(!c.re){const st=UQ.stat[it.g]||(UQ.stat[it.g]={n:0,ok:0,okh:0});st.n++;if(c.ok){if(c.hint)st.okh++;else st.ok++}}
+    if(!c.ok)UQ.retry.push({item:it,due:UQ.count+UN_GAP})}
+  unSave();if(ok)toast();unShow();
+  const fb=$("main").querySelectorAll(".verdict");if(fb.length)fb[fb.length-1].scrollIntoView({behavior:"smooth",block:"center"})}
 function unFb(s,a){
   let h=`<div class="verdict ${a.ok?"ok":"no"}">${a.ok?"정답":"오답"}</div>`;
   if(!a.ok){h+=`<div class="ex"><h4>정답</h4><div class="ans">${esc(s.k==="num"?fmtA(s.a)+" "+s.u:s.a)}</div>`;
@@ -303,28 +328,3 @@ function unFb(s,a){
   else if(s.k!=="num")h+=`<div class="ex">${md(s.ex)}</div>`;
   else h+=`<div class="ex"><div class="ans">${esc(fmtA(s.a)+" "+s.u)}</div>${md(s.ex)}</div>`;
   return h}
-function unAnswer(v){
-  const r=UQ.r,it=r.items[r.i],res=r.res[r.i]||(r.res[r.i]={st:[],hint:false});
-  if(res.st.length>=it.steps.length)return;
-  const s=it.steps[res.st.length];let ok;
-  if(s.k==="num"){if(isNaN(uparse(v))){alert("숫자만 입력하십시오. 소수점은 . 으로 씁니다.");return}ok=uok(s.a,v)}
-  else ok=v===s.a;
-  res.st.push({v:String(v),ok});
-  if(res.st.length>=it.steps.length){res.ok=res.st.every(x=>x.ok);
-    if(!r.retry){const st=UQ.stat[it.g]||(UQ.stat[it.g]={n:0,ok:0,okh:0});st.n++;if(res.ok){if(res.hint)st.okh++;else st.ok++}}}
-  unSave();if(ok)toast();unShow();
-  const fb=$("main").querySelectorAll(".verdict");if(fb.length)fb[fb.length-1].scrollIntoView({behavior:"smooth",block:"center"})}
-function unDone(){
-  const r=UQ.r,res=r.items.map((_,k)=>r.res[k]||{});
-  const ok=res.filter(x=>x.ok&&!x.hint).length,okh=res.filter(x=>x.ok&&x.hint).length,wrong=r.items.filter((_,k)=>!res[k].ok);
-  let h=`<div class="card done"><h2>${r.retry?"틀린 문제 다시 풀기를 마쳤습니다":`${r.items.length}문제를 모두 풀었습니다`}</h2><div class="stats"><div><b>${ok}</b>맞음</div><div><b>${okh}</b>환산표 보고 맞음</div><div><b>${wrong.length}</b>틀림</div></div>`;
-  if(r.retry)h+=`<p class="muted" style="text-align:center">다시 푼 결과는 기록에 더하지 않습니다.</p>`;
-  const gs=[...new Set(r.items.map(x=>x.g))];
-  h+=`<table class="utab"><tr><th>묶음</th><th>맞음(환산표 포함)</th><th>문제 수</th></tr>${gs.map(g=>{const ks=r.items.map((x,k)=>x.g===g?k:-1).filter(k=>k>=0);
-    return `<tr><td>${esc(UGT[g])}</td><td>${ks.filter(k=>res[k].ok).length}</td><td>${ks.length}</td></tr>`}).join("")}</table></div>`;
-  if(wrong.length)h+=`<div class="card" style="margin-top:12px"><h3 style="margin:0 0 8px">틀린 문제</h3><ul class="sh-wrong">${wrong.map(it=>`<li><div>${inline(it.intro)}</div><div class="muted">정답: ${it.steps.map(s=>esc(s.k==="num"?fmtA(s.a)+" "+s.u:s.a)).join(" → ")}</div></li>`).join("")}</ul></div>`;
-  $("main").innerHTML=h;window.scrollTo(0,0);
-  const acts=[{t:"묶음 고르기",g:1,f:unMenu}];
-  if(wrong.length&&!r.retry)acts.push({t:"틀린 문제 다시 풀기",g:1,f:()=>{UQ.r={g:r.g,items:wrong.map(it=>JSON.parse(JSON.stringify(it))),i:0,res:[],retry:true};unSave();unShow()}});
-  acts.push({t:`새 ${UN_N}문제`,f:()=>{UQ.r=unBuild(r.g);unSave();unShow()}});
-  setAct(acts)}
