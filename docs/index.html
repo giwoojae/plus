@@ -327,13 +327,31 @@ function calcOk(input,value,round){
   const tol=Math.max(Math.abs(value)*0.01,round!=null?0.5*Math.pow(10,-round)+1e-12:0,1e-9);
   return Math.abs(num-value)<=tol}
 function shortOk(input,accept){const v=norm(input);return !!v&&(accept||[]).some(a=>norm(a)===v)}
+/* 여러 가지를 모두 써야 하는 단답형(q.multi): 쉼표 등으로 나눈 조각이 서로 다른 묶음 need개에 맞아야 정답.
+   나눈 조각이 모자라면 띄어쓰기로도 나눠 본다(예: "주분력 배분력 이송분력"). 끝의 와·과·및은 뗀다 */
+function multiOk(input,m){
+  const s=String(input||""),grab=re=>s.split(re).map(x=>norm(x).replace(/(와|과|및|그리고)$/,"")).filter(Boolean);
+  const hits=parts=>{const h=new Set();parts.forEach(p=>m.groups.forEach((g,i)=>{if(g.some(a=>norm(a)===p))h.add(i)}));return h.size};
+  return Math.max(hits(grab(/[,，、·ㆍ\/;\n]+/)),hits(grab(/[,，、·ㆍ\/;\s]+/)))>=m.need}
+const shortQOk=(q,a)=>q.multi?multiOk(a,q.multi):shortOk(a,q.accept);
 
 /* CBT 시험지 조합 (SPEC 7-1): [유형, 문항 수, 배점] */
 const EXAM_PLAN=[["진위형",2,2],["연결형",3,2],["4지선다",25,2],["단답형",8,4],["계산형",2,4]];
 const tagKey=q=>norm(q.tag&&q.tag.box)+"|"+norm(q.tag&&q.tag.item);
-function buildExam(questions){
+/* 내용 열쇠: 원본 자료에 번호만 다르고 내용이 같은 문항이 있어(예: CNC밀링조작-196-3·197-3·198-3) 같은 문항으로 본다 */
+const sortN=a=>(a||[]).map(norm).sort().join("/");
+const cKey=q=>q.t==="연결형"?"M|"+sortN(q.left)+"|"+sortN(q.right):q.t==="4지선다"?"C|"+norm(q.stem)+"|"+sortN(q.choices):q.t+"|"+norm(q.stem)+"|"+norm(q.ansText);
+function buildExam(questions,past){
   const C=questions.filter(q=>q.cbt);
-  const pool={};EXAM_PLAN.forEach(([t])=>pool[t]={old:shuffled(C.filter(q=>q.t===t&&q.src!=="new")),new:shuffled(C.filter(q=>q.t===t&&q.src==="new"))});
+  // 이 기기에서 전에 본 시험(선생님 시험·보충·상시 CBT)에 나온 문항과 그 원본·변형·같은 꼬리표는 뒤로 미룬다.
+  // 안 본 문항이 다 떨어졌을 때만 본 문항을 다시 쓴다
+  const BY={},pastId=new Set(),pastTag=new Set();C.forEach(q=>BY[q.id]=q);
+  const kid0={};C.forEach(q=>{if(q.from)(kid0[q.from]=kid0[q.from]||[]).push(q.id)});
+  (past||[]).forEach(r=>(r&&r.items||[]).forEach(it=>{const q=BY[it.id];pastId.add(it.id);if(!q)return;
+    pastTag.add(tagKey(q));pastTag.add(cKey(q));if(q.from)pastId.add(q.from);(kid0[q.id]||[]).forEach(x=>pastId.add(x))}));
+  const fresh=q=>!pastId.has(q.id)&&!pastTag.has(tagKey(q))&&!pastTag.has(cKey(q));
+  const order=list=>shuffled(list.filter(fresh)).concat(shuffled(list.filter(q=>!fresh(q))));
+  const pool={};EXAM_PLAN.forEach(([t])=>pool[t]={old:order(C.filter(q=>q.t===t&&q.src!=="new")),new:order(C.filter(q=>q.t===t&&q.src==="new"))});
   // 새 문항 목표: 진위 1, 단답 4, 계산 1, 연결·4지는 합 14를 무작위로 나눔 → 전체 20
   const m=1+rint(2),want={"진위형":1,"연결형":m,"4지선다":14-m,"단답형":4,"계산형":1};
   const take={};let short=0;
@@ -343,15 +361,15 @@ function buildExam(questions){
   // 한 시험 안에서 같은 꼬리표 금지, 원본과 그 변형 동시 출제 금지
   const usedTag=new Set(),usedId=new Set(),kids={};
   C.forEach(q=>{if(q.from)(kids[q.from]=kids[q.from]||[]).push(q.id)});
-  const blocked=q=>usedTag.has(tagKey(q))||usedId.has(q.id);
-  const use=q=>{usedTag.add(tagKey(q));usedId.add(q.id);if(q.from)usedId.add(q.from);(kids[q.id]||[]).forEach(x=>usedId.add(x))};
+  const blocked=q=>usedTag.has(tagKey(q))||usedTag.has(cKey(q))||usedId.has(q.id);
+  const use=q=>{usedTag.add(tagKey(q));usedTag.add(cKey(q));usedId.add(q.id);if(q.from)usedId.add(q.from);(kids[q.id]||[]).forEach(x=>usedId.add(x))};
   const items=[];
   for(const [t,n] of EXAM_PLAN){
     const got=[],add=q=>{got.push(q);use(q)};
     for(const q of pool[t].new){if(got.length>=take[t])break;if(!blocked(q))add(q)}
     for(const q of pool[t].old){if(got.length>=n)break;if(!blocked(q))add(q)}
     for(const q of pool[t].new){if(got.length>=n)break;if(!got.includes(q)&&!blocked(q))add(q)}
-    for(const q of pool[t].old.concat(pool[t].new)){if(got.length>=n)break;if(!got.includes(q)&&!usedId.has(q.id))add(q)} // 마지막 수단: 꼬리표 제한을 풂
+    for(const q of pool[t].old.concat(pool[t].new)){if(got.length>=n)break;if(!got.includes(q)&&!usedId.has(q.id)&&!usedTag.has(cKey(q)))add(q)} // 마지막 수단: 꼬리표 제한을 풂(내용이 같은 문항은 그래도 막음)
     shuffled(got).forEach(q=>items.push(Object.assign({id:q.id,k:MARK_CODE[q.t]},makeInst(q))))}   // k: 그때 유형 글자(문항이 없어져도 채점 기호를 정함)
   return items}
 function pointsOf(t){const p=EXAM_PLAN.find(x=>x[0]===t);return p?p[2]:CODE_PTS[MARK_CODE[t]]||0}   // 시험지에 없는 서술형도 시트와 같은 배점
@@ -361,7 +379,7 @@ function itemOk(q,it,a){
   if(q.t==="진위형")return a===q.ans;
   if(q.t==="4지선다")return a===v.ansPos;
   if(q.t==="연결형")return Array.isArray(a)&&q.ans.every((g,i)=>a[i]===g);
-  if(q.t==="단답형")return shortOk(a,q.accept);
+  if(q.t==="단답형")return shortQOk(q,a);
   if(q.t==="계산형")return calcOk(a,v.value,v.round);
   return false}
 /* 스스로 맞음 처리 (SPEC_1124 D): 직접 써서 답한 단답형·서술형·주관식 모드 4지선다의 오답만. 계산형 제외 */
@@ -520,8 +538,8 @@ function lshow(){
     ui.innerHTML=`<div class="inp"><input id="in" autocomplete="off" autocapitalize="off" placeholder="답(숫자, 단위는 써도 됨)">${Q.unit?`<span class="unit">${esc(Q.unit)}</span>`:""}</div>`;
     inputAct(v=>{if(lv.answered)return;lv.answered=true;$("in").disabled=true;const ok=calcOk(v,V.value,V.round);finish(ok?"o":"x",{mine:v+(Q.unit?" "+Q.unit:"")})});
   }else if(Q.t==="단답형"&&Q.accept){
-    ui.innerHTML=`<div class="inp"><input id="in" autocomplete="off" autocapitalize="off" placeholder="답 입력"></div>`;
-    inputAct(v=>{if(lv.answered)return;lv.answered=true;$("in").disabled=true;const ok=shortOk(v,Q.accept);finish(ok?"o":"x",{mine:v})});
+    ui.innerHTML=`<div class="inp"><input id="in" autocomplete="off" autocapitalize="off" placeholder="${Q.multi?"답을 쉼표로 나눠 모두 입력":"답 입력"}"></div>`;
+    inputAct(v=>{if(lv.answered)return;lv.answered=true;$("in").disabled=true;const ok=shortQOk(Q,v);finish(ok?"o":"x",{mine:v})});
   }else{
     ui.innerHTML=`<div class="inp"><textarea id="in" placeholder="답을 적어 보십시오 (적지 않아도 됩니다)"></textarea></div>`;
     setAct([{t:"답 확인",f:revealSelf}]);
@@ -781,7 +799,7 @@ function freeIntro(){
       <li>제출하면 바로 점수와 문항별 맞음·틀림, 정답, 해설을 볼 수 있습니다. 결과는 이 기기의 '내 시험 결과'에 남습니다.</li>
     </ul></div>`+pastHtml(r=>r.free));
   const go=()=>{const now=Date.now();
-    const rec={round:FREE_ROUND,free:true,name:"자습",minutes:FREE_MIN,started:now,deadline:now+FREE_MIN*60000,items:buildExam(DB.questions),a:{},at:0,leaves:0,done:null,sent:false};
+    const rec={round:FREE_ROUND,free:true,name:"자습",minutes:FREE_MIN,started:now,deadline:now+FREE_MIN*60000,items:buildExam(DB.questions,EX.recs),a:{},at:0,leaves:0,done:null,sent:false};
     EX.recs.push(rec);trimRecs(true);esave();resume(rec)};
   setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"시작",f:go}]);bindPast()}
 function nameScreen(){
@@ -800,7 +818,7 @@ function nameScreen(){
     if(!name){$("nm").focus();return}
     lsSet(K_NAME,name);
     const now=Date.now();
-    const rec={round:CFG.round,name,minutes:CFG.minutes,started:now,deadline:now+CFG.minutes*60000,items:buildExam(DB.questions),a:{},at:0,leaves:0,done:null,sent:false};
+    const rec={round:CFG.round,name,minutes:CFG.minutes,started:now,deadline:now+CFG.minutes*60000,items:buildExam(DB.questions,EX.recs),a:{},at:0,leaves:0,done:null,sent:false};
     EX.recs=EX.recs.filter(r=>r.free||r.round!==CFG.round);EX.recs.push(rec);trimRecs();esave();
     resume(rec)};
   $("nm").onkeydown=e=>{if(e.key==="Enter"&&!imeEnter(e)){e.preventDefault();go()}};
@@ -843,7 +861,7 @@ function startMakeup(name,round){
     if(old&&old.done)return showReview(old);
     if(old&&old.started)return resume(old);
     const now=Date.now();
-    const rec={round,name,makeup:true,minutes:CFG.minutes,started:now,deadline:now+CFG.minutes*60000,items:buildExam(DB.questions),a:{},at:0,leaves:0,done:null,sent:false};
+    const rec={round,name,makeup:true,minutes:CFG.minutes,started:now,deadline:now+CFG.minutes*60000,items:buildExam(DB.questions,EX.recs),a:{},at:0,leaves:0,done:null,sent:false};
     EX.recs.push(rec);trimRecs();esave();resume(rec)})}
 function resume(rec){E=rec;ei=Math.min(E.at||0,E.items.length-1);
   if(Date.now()>=E.deadline){submit(true);return}
@@ -888,7 +906,7 @@ function renderQ(){
   }else{
     const calc=q.t==="계산형";
     // 계산형도 일반 자판: 숫자 전용 자판은 '-' 부호나 단위를 쓸 수 없다(채점은 앞의 숫자만 읽는다)
-    ui.innerHTML=`<div class="inp"><input id="in" autocomplete="off" autocapitalize="off" placeholder="${calc?"답(숫자, 단위는 써도 됨)":"답 입력"}" value="${esc(a||"")}">${calc&&q.unit?`<span class="unit">${esc(q.unit)}</span>`:""}</div>`;
+    ui.innerHTML=`<div class="inp"><input id="in" autocomplete="off" autocapitalize="off" placeholder="${calc?"답(숫자, 단위는 써도 됨)":q.multi?"답을 쉼표로 나눠 모두 입력":"답 입력"}" value="${esc(a||"")}">${calc&&q.unit?`<span class="unit">${esc(q.unit)}</span>`:""}</div>`;
     $("in").oninput=e=>save(e.target.value.trim());
     $("in").onkeydown=e=>{if(e.key==="Enter"&&!imeEnter(e)){e.preventDefault();$("in").blur()}};
   }

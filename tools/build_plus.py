@@ -141,6 +141,20 @@ def main():
     av = json.load(open(avp, encoding="utf-8")) if os.path.exists(avp) else {}
     av.pop("_설명", None)
     errs += R.apply_ans_override(byid, av)
+    # 여러 가지를 모두 써야 하는 단답형: 묶음 need개를 서로 다르게 맞혀야 정답(앱 multiOk)
+    mvp = os.path.join(P, "src", "multi_answer.json")
+    mv = json.load(open(mvp, encoding="utf-8")) if os.path.exists(mvp) else {}
+    mv.pop("_설명", None)
+    for qid, m in mv.items():
+        q = byid.get(qid)
+        if q is None or q.get("t") != "단답형":
+            errs.append(f"multi_answer.json: 단답형이 아님 {qid}")
+            continue
+        if not (isinstance(m.get("need"), int) and 1 < m["need"] <= len(m.get("groups") or [])):
+            errs.append(f"multi_answer.json: need·groups 잘못 {qid}")
+            continue
+        q["multi"] = {"need": m["need"], "groups": m["groups"]}
+        q["accept"] = [a for g in m["groups"] for a in g]
     # 기존 진위형의 정답 글 '① O'·'② X'는 원래 앱 단추 번호다. 플러스는 O·X 단추뿐이라 'O'·'X'로 맞춘다.
     for q in qs:
         if q.get("t") == "진위형" and q.get("ans") in ("O", "X"):
@@ -158,6 +172,8 @@ def main():
             c = base
         byid[cid]["calc"] = c
     noshuf = set(lines(os.path.join(P, "src", "noshuffle.txt")))
+    nocbt = set(lines(os.path.join(P, "src", "cbt_exclude.txt")))
+    errs += [f"cbt_exclude.txt: 없는 문항 {x}" for x in nocbt if x not in byid]
     stats = {"섞지 않음": 0, "주관식 대상": 0, "CBT": 0}
     for q in qs:
         t = q["t"]
@@ -177,7 +193,7 @@ def main():
             or (t == "연결형" and q.get("left") and q.get("right") and q.get("ans")) \
             or (t == "단답형" and q.get("accept")) \
             or (t == "계산형" and q.get("value") is not None and q.get("unit"))
-        if ok:
+        if ok and q["id"] not in nocbt:
             q["cbt"] = True
             stats["CBT"] += 1
     if errs:
