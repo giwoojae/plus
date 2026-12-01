@@ -129,6 +129,20 @@ def main():
         n["src"], n["p"] = "new", "new"
         qs.append(n)
 
+    # 원본 보기 오류 고침(src/choice_override.json): 보기 수와 정답 보기 글은 그대로여야 한다
+    cvp = os.path.join(P, "src", "choice_override.json")
+    cv = json.load(open(cvp, encoding="utf-8")) if os.path.exists(cvp) else {}
+    cv.pop("_설명", None)
+    _by = {q["id"]: q for q in qs}
+    for qid, c in cv.items():
+        q = _by.get(qid)
+        if q is None or not q.get("choices") or len(c["choices"]) != len(q["choices"]) or c["choices"][q["ans"]] != q["choices"][q["ans"]]:
+            print(f"choice_override.json: 잘못된 항목 {qid}")
+            sys.exit(1)
+        if len(set(c["choices"])) != len(c["choices"]):
+            print(f"choice_override.json: 보기가 겹침 {qid}")
+            sys.exit(1)
+        q["choices"] = list(c["choices"])
     calc = json.load(open(os.path.join(P, "src", "calc.json"), encoding="utf-8"))
     calc.pop("_설명", None)
     byid = {q["id"]: q for q in qs}
