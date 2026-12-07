@@ -66,7 +66,7 @@ README의 '시험 운영 (교사)' 절(설정 탭 B2를 손으로 바꾸고 CSV 
 
 - 집 PC에서 할 때는 `ssh school`로 보낸다. 한글 경로가 있으므로 `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand <UTF-16LE Base64>`로 보내고, 스크립트 맨 위에 `[Console]::OutputEncoding = [Text.Encoding]::UTF8`을 넣어야 글자가 깨지지 않는다.
 - 자동 키는 학교 PC `이삼일` 계정에서만 풀린다(`%LOCALAPPDATA%\giwoojae_plus\auto_key.dat`, DPAPI). 그래서 **집 PC에서 이 스크립트를 직접 돌리면 키가 없어 실패한다.**
-- 손으로 하는 방법: 교사 화면 https://sunnyman1209-dev.github.io/giwoojae_plus/#teacher (비밀번호는 사용자가 직접 입력), 또는 시트 '설정' 탭 B1 회차·B2 `열림`/`닫힘`·B3 분.
+- 손으로 하는 방법: 교사 화면 https://giwoojae.github.io/plus/#teacher (비밀번호는 사용자가 직접 입력), 또는 시트 '설정' 탭 B1 회차·B2 `열림`/`닫힘`·B3 분.
 - 점수표 기록: `Desktop\학생명단\CBT_자동점수표.log`, 처리한 회차: `CBT_자동점수표_상태.json`, 화면 이름 ↔ 명단 번호: `CBT_이름별칭.json`.
 
 ## 5. 파일 위치

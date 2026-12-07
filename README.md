@@ -2,8 +2,8 @@
 
 기우제반 퀴즈(gwooje-quiz)에 새 문항과 CBT 시험을 더한 별도 앱. 명세는 `SPEC.md`.
 
-- 공개 주소: https://sunnyman1209-dev.github.io/giwoojae_plus/ (학습 `#learn`, 시험 `#exam`, 연습 `#exam-demo`, 내 시험 결과 `#exam-results`)
-- 저장소: github.com/sunnyman1209-dev/giwoojae_plus (main 브랜치 `docs\` 폴더를 GitHub Pages로 공개)
+- 공개 주소: https://giwoojae.github.io/plus/ (학습 `#learn`, 시험 `#exam`, 연습 `#exam-demo`, 내 시험 결과 `#exam-results`)
+- 저장소: github.com/giwoojae/plus (main 브랜치 `docs\` 폴더를 GitHub Pages로 공개)
 
 ## 화면
 - 처음 화면: 학습 / 시험(CBT) / 내 시험 결과(이 기기에서 제출한 시험이 있을 때).

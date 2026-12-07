@@ -304,5 +304,33 @@ ok(post({ kind: "admin", pw: "test-pw-0000", action: "status" }).error === "lock
   for (let i = 0; i < 30; i++) post({ kind: "board", code: "9999" });
   ok(post({ kind: "board", code: "4821" }).error === "locked", "30번 틀리면 잠금");
 }
+// 기록용 CBT 켜기·끄기, 신고 읽기·처리 칸 쓰기
+{
+  const A = o => post(Object.assign({ kind: "auto", key: "test-auto-1111" }, o));
+  const T = o => post(Object.assign({ kind: "admin", pw: "test-pw-0000" }, o));
+  const cfgNow = () => JSON.parse(ctx.doGet({ parameter: { action: "config" } }).s);
+  A({ action: "open", round: "CBT 70회차", minutes: 30 });
+  ok(cfgNow().open === true && cfgNow().cbt === "on", "켜져 있을 때 열림");
+  Object.keys(cache).forEach(k => delete cache[k]);   // 앞 시험이 일부러 잠근 것을 푼다
+  const off = T({ action: "cbt_off" });
+  ok(off.ok && off.cfg.cbt === "off" && cfgNow().open === false && cfgNow().cbt === "off", "끄면 닫히고 cbt off");
+  ok(props.AUTO_SCHEDULE === "off" && props.CBT_MODE === "off", "끄면 자동 시간표도 멈춤");
+  ok(A({ action: "open", round: "CBT 71회차", minutes: 30 }).error === "cbtoff", "꺼진 동안 자동 열기 거부");
+  ok(T({ action: "open", round: "CBT 71회차", minutes: 30 }).error === "cbtoff", "꺼진 동안 교사 열기 거부");
+  ok(post({ kind: "missing", name: "병" }).error === "cbtoff", "꺼진 동안 밀린 회차 보충 거부");
+  ok(post({ kind: "exam", round: "CBT 70회차", name: "늦게", score: 50, leaves: 0, sid: "late70abc1" }).ok, "끄기 전에 시작한 시험의 제출은 받음");
+  ctx.자동시간표_확인(new Date("2026-12-07T01:05:00Z"));   // 월요일 10:05(서울)
+  ok(cfgNow().open === false, "꺼진 동안 자동 시간표가 열지 않음");
+  const on = A({ action: "cbt_on" });
+  ok(on.ok && on.cfg.cbt === "on" && props.AUTO_SCHEDULE === "on" && triggers.some(t => t.getHandlerFunction() === "자동시간표_확인"), "켜면 자동 시간표 다시 돎");
+  ok(A({ action: "open", round: "CBT 71회차", minutes: 30 }).cfg.open === true, "켠 뒤 열기");
+  post({ kind: "report", id: "a|1", shown: "보기", memo: "정답이 이상함" });
+  const rp = A({ action: "reports" });
+  ok(rp.ok && rp.rows.length >= 1 && rp.rows.some(x => x.id === "a|1" && x.memo === "정답이 이상함" && x.row >= 2), "자동 키로 신고 읽기");
+  const row = rp.rows.find(x => x.id === "a|1").row;
+  ok(A({ action: "report_mark", marks: [{ row, text: "고침 abc123" }] }).marked === 1, "처리 칸 쓰기");
+  ok(A({ action: "reports", from: row }).rows[0].done === "고침 abc123", "처리 칸 읽기");
+  ok(post({ kind: "auto", key: "nope", action: "reports" }).ok === false, "자동 키 없이 신고 읽기 거부");
+}
 console.log(fails ? `실패 ${fails}건` : "Apps Script 가짜 시트 시험 모두 통과");
 process.exit(fails ? 1 : 0);

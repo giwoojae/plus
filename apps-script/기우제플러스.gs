@@ -43,8 +43,9 @@ const REPORT_PER_DAY = 50;   // 같은 문항 신고를 하루에 받는 최대 
 const TEACHER_PW_INIT = '';
 const PW_FAIL_LIMIT = 10;     // 10분 안에 비밀번호를 이만큼 틀리면 10분 동안 교사용 명령을 막는다
 // 자동 열기·닫기 키(kind:"auto"). 교사 PC의 tools/시험_열고닫기.ps1 이 쓴다.
-// 할 수 있는 일: 현황·열기·닫기·자동 시간표 켜고 끄기·회차별 첫 응시 결과 읽기(점수표 자동 만들기용).
-// 교사 비밀번호와 따로 둔다(비밀번호·기록표 만들기·신고 목록은 못 본다). 공개 저장소에는 비워 둔다.
+// 할 수 있는 일: 현황·열기·닫기·자동 시간표 켜고 끄기·기록용 CBT 켜고 끄기·회차별 첫 응시 결과 읽기(점수표 자동 만들기용)
+// ·신고 목록 읽기와 처리 칸 쓰기(신고에는 학번·이름이 없다).
+// 교사 비밀번호와 따로 둔다(비밀번호·기록표 만들기는 못 한다). 공개 저장소에는 비워 둔다.
 const AUTO_KEY_INIT = '';
 // 자동 시간표: 이 시간 동안 시험을 연다(시작 시각 포함, 끝 시각에 닫음). 시각은 서울 기준, 1분마다 확인한다.
 // 평일은 월~금(공휴일 구분 없음) 8시~21시, 주말은 토·일 10시~21시. 둘 다 매시 정각에 열고 59분에 닫는다.
@@ -81,8 +82,29 @@ function config_(ss) {
   const open = String(v[1][0]).trim() === '열림';
   const minutes = Math.max(1, Math.round(Number(v[2][0]) || 30));
   // '연습'은 앱이 연습 화면(기록을 보내지 않음)으로 다루므로 실제 시험 회차로 열지 않는다(설정 탭에 직접 적은 경우)
-  return { round: round, open: open && !!round && round !== '연습', minutes: minutes };
+  // 기록용 CBT가 꺼져 있으면(CBT_MODE off) 설정 탭이 '열림'이어도 닫힌 것으로 본다
+  const on = cbtOn_();
+  return { round: round, open: on && open && !!round && round !== '연습', minutes: minutes, cbt: on ? 'on' : 'off' };
 }
+
+/* ---------- 기록용 CBT 켜기·끄기 ---------- */
+// 끄면: 시험을 닫고, 자동 시간표를 멈추고, 앱 첫 화면에서 '시험(CBT)'이 사라지고, 밀린 회차 보충도 막는다.
+// 기록·점수표는 그대로 남는다. 켜면 자동 시간표도 다시 돈다.
+function cbtOn_() { return PropertiesService.getScriptProperties().getProperty('CBT_MODE') !== 'off'; }
+function setCbt_(ss, on) {
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('CBT_MODE', on ? 'on' : 'off');
+  props.setProperty('AUTO_SCHEDULE', on ? 'on' : 'off');
+  if (on) {
+    if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === '자동시간표_확인'))
+      ScriptApp.newTrigger('자동시간표_확인').timeBased().everyMinutes(AUTO_EVERY_MIN).create();
+  } else {
+    tab_(ss, T_SET).getRange('B2').setValue('닫힘');
+    props.setProperty('AUTO_OPEN', '0');
+  }
+}
+function 기록용CBT_켜기() { setCbt_(ss_(), true); Logger.log('기록용 CBT를 켰습니다(자동 시간표 포함).'); }
+function 기록용CBT_끄기() { setCbt_(ss_(), false); Logger.log('기록용 CBT를 껐습니다(시험 닫힘, 자동 시간표 멈춤).'); }
 
 /* ---------- 처음 설정 ---------- */
 function 설정하기() {
@@ -182,6 +204,7 @@ function exam_(ss, d) {
 function missing_(ss, d) {
   const name = norm_(String(d.name || '').slice(0, 40));
   if (!name) return { ok: false, error: 'bad data' };
+  if (!cbtOn_()) return { ok: false, error: 'cbtoff' };
   const cfg = config_(ss);
   const sh = resTab_(ss);
   const n = sh.getLastRow();
@@ -305,11 +328,14 @@ function admin_(ss, d) {
     const m = Math.max(1, Math.min(180, Math.round(Number(d.minutes) || 30)));
     if (!r) return { ok: false, error: 'round' };
     if (r === '연습') return { ok: false, error: 'demo' };   // 앱이 '연습'을 연습 화면(기록 안 보냄)으로 다룬다
+    if (!cbtOn_()) return { ok: false, error: 'cbtoff' };   // 기록용 CBT를 켠 뒤에 연다
     const before = config_(ss).round;
     if (before && before !== r) addPastRound_(before);
     st.getRange('B1:B3').setValues([[safe_(r)], ['열림'], [m]]);
   } else if (a === 'close') {
     st.getRange('B2').setValue('닫힘');
+  } else if (a === 'cbt_on' || a === 'cbt_off') {
+    setCbt_(ss, a === 'cbt_on');
   } else if (a === 'record') {
     기록표용_만들기(String(d.round || '').trim() || undefined);
   }
@@ -346,6 +372,7 @@ function auto_(ss, d) {
     const m = Math.max(1, Math.min(180, Math.round(Number(d.minutes) || 30)));
     if (!r) return { ok: false, error: 'round' };
     if (r === '연습') return { ok: false, error: 'demo' };
+    if (!cbtOn_()) return { ok: false, error: 'cbtoff' };
     const before = config_(ss).round;
     if (before && before !== r) addPastRound_(before);
     st.getRange('B1:B3').setValues([[safe_(r)], ['열림'], [m]]);
@@ -353,6 +380,21 @@ function auto_(ss, d) {
     st.getRange('B2').setValue('닫힘');
   } else if (a === 'schedule_on' || a === 'schedule_off') {
     PropertiesService.getScriptProperties().setProperty('AUTO_SCHEDULE', a === 'schedule_on' ? 'on' : 'off');
+  } else if (a === 'cbt_on' || a === 'cbt_off') {
+    setCbt_(ss, a === 'cbt_on');
+  } else if (a === 'reports') {
+    // 신고 탭(학번·이름 없음): 줄 번호와 함께 돌려준다. from(줄 번호)부터만 받을 수 있다
+    const rp = tab_(ss, T_REP), last = rp.getLastRow(), from = Math.max(2, Math.round(Number(d.from) || 2));
+    const vals = last >= from ? rp.getRange(from, 1, last - from + 1, 5).getValues() : [];
+    return { ok: true, rows: vals.map((r, i) => ({ row: from + i, at: r[0] instanceof Date ? r[0].toISOString() : String(r[0]),
+      id: String(r[1]).replace(/^'/, ''), shown: String(r[2]).replace(/^'/, ''), memo: String(r[3]).replace(/^'/, ''), done: String(r[4]).replace(/^'/, '') })) };
+  } else if (a === 'report_mark') {
+    // 처리 칸 쓰기: marks = [{row, text}]
+    const rp = tab_(ss, T_REP), last = rp.getLastRow();
+    const marks = Array.isArray(d.marks) ? d.marks.slice(0, 500) : [];
+    let n = 0;
+    marks.forEach(m => { const r = Math.round(Number(m.row)); if (r >= 2 && r <= last) { rp.getRange(r, 5).setValue(safe_(String(m.text || '').slice(0, 100))); n++; } });
+    return { ok: true, marked: n };
   } else if (a === 'board_put') {
     return boardPut_(ss, d);
   } else if (a === 'board_code') {
@@ -464,7 +506,7 @@ function slotNow_(now) {
 // 칸 안에서 선생님이 직접 닫으면 그 칸에는 다시 열지 않는다. 선생님이 다른 회차로 바꿔 열었으면 닫지 않는다.
 function 자동시간표_확인(now) {
   const props = PropertiesService.getScriptProperties();
-  if (props.getProperty('AUTO_SCHEDULE') === 'off') return;
+  if (props.getProperty('AUTO_SCHEDULE') === 'off' || props.getProperty('CBT_MODE') === 'off') return;
   // 1분마다 돌므로 할 일이 없으면 시트를 열지 않고 바로 끝낸다(트리거 실행 시간 한도 절약)
   const slot = slotNow_(now instanceof Date ? now : new Date());
   const lastSlot = props.getProperty('AUTO_SLOT') || '';

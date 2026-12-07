@@ -6,6 +6,8 @@
   .\시험_열고닫기.ps1 열기 -회차 9회차 -분 60
   .\시험_열고닫기.ps1 닫기
   .\시험_열고닫기.ps1 자동켜기 / 자동끄기   자동 시간표(평일 8~21시, 주말 10~21시 매시 정각)
+  .\시험_열고닫기.ps1 기록켜기 / 기록끄기   기록용 CBT 전체(끄면 시험 닫힘·자동 시간표 멈춤·앱의 '시험(CBT)' 숨김·보충 막음)
+  .\시험_열고닫기.ps1 신고              학생 신고 탭을 work\신고\신고_<날짜>.json 으로 받는다(이름 없음)
   .\시험_열고닫기.ps1 점수표          닫힌 회차 결과를 학생명단\CBT점수표_만들기.py 로 넣어 CBT_<회차>.html 을 만든다
                                      (바뀐 회차만, 작업 스케줄러가 10분마다 돌림. 기록은 학생명단\CBT_자동점수표.log)
   .\시험_열고닫기.ps1 공개점수표      학생명단\통합점수표_만들기.py 로 통합본을 다시 만들어 시트에 올린다(학생은 앱 '점수표'에서 반 코드로 봄)
@@ -18,7 +20,7 @@
 키 값은 화면에 찍지 않는다. 저장소에는 넣지 않는다.
 #>
 param(
-  [Parameter(Position = 0)][ValidateSet('상태', '열기', '닫기', '자동켜기', '자동끄기', '점수표', '공개점수표', '반코드', '키만들기')][string]$명령 = '상태',
+  [Parameter(Position = 0)][ValidateSet('상태', '열기', '닫기', '자동켜기', '자동끄기', '기록켜기', '기록끄기', '신고', '점수표', '공개점수표', '반코드', '키만들기')][string]$명령 = '상태',
   [string]$코드 = '',
   [string]$회차 = '',
   [int]$분 = 0,
@@ -130,8 +132,15 @@ if ($명령 -eq '점수표') {
   if (Test-Path $aliasFile) { (Get-Content $aliasFile -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $alias[($_.Name -replace '\s', '')] = [string]$_.Value } }
   # 처음 돌 때: 이미 손으로 넣은 회차(CBT_기록.csv 머리글)는 시트 결과로 덮어쓰지 않는다
   $hist = Join-Path $sdir 'CBT_기록.csv'
+  # 손으로 넣은 회차 목록은 처음 한 번만 정해 파일에 남긴다(2026-12-02 고침: 전에는 매번 기록표 머리글로 정해,
+  # 자동으로 한 번 기록한 회차도 다음부터 '손으로 넣은 회차'가 되어 늦게 들어온 일반 응시 점수가 빠졌다)
+  $manFile = Join-Path $sdir 'CBT_손입력회차.json'
   $manual = @()
-  if (Test-Path $hist) { $h = (Get-Content $hist -TotalCount 1 -Encoding UTF8) -split ','; $manual = $h | Where-Object { $_ -match '\|' } | ForEach-Object { ($_ -split '\|')[0] } }
+  if (Test-Path $manFile) { $manual = @(Get-Content $manFile -Raw -Encoding UTF8 | ConvertFrom-Json) }
+  elseif (Test-Path $hist) {
+    $h = (Get-Content $hist -TotalCount 1 -Encoding UTF8) -split ','; $manual = @($h | Where-Object { $_ -match '\|' } | ForEach-Object { ($_ -split '\|')[0] })
+    [IO.File]::WriteAllText($manFile, (ConvertTo-Json @($manual) -Compress), $utf8)
+  }
   $info = Invoke-Auto @{ action = 'rounds' }
   $done = 0
   foreach ($g in $info.rounds) {
@@ -161,7 +170,15 @@ if ($명령 -eq '점수표') {
   exit 0
 }
 
-$body = @{ action = @{ '상태' = 'status'; '열기' = 'open'; '닫기' = 'close'; '자동켜기' = 'schedule_on'; '자동끄기' = 'schedule_off' }[$명령] }
+if ($명령 -eq '신고') {
+  $r = Invoke-Auto @{ action = 'reports' }
+  $dir = Join-Path $root 'work\신고'; New-Item -ItemType Directory -Force $dir | Out-Null
+  $out = Join-Path $dir ('신고_' + (Get-Date -Format 'yyyyMMdd_HHmm') + '.json')
+  [IO.File]::WriteAllText($out, (ConvertTo-Json @($r.rows) -Depth 4), $utf8)
+  Write-Output ("신고 {0}건을 받았습니다: {1}" -f @($r.rows).Count, $out)
+  return
+}
+$body = @{ action = @{ '상태' = 'status'; '열기' = 'open'; '닫기' = 'close'; '자동켜기' = 'schedule_on'; '자동끄기' = 'schedule_off'; '기록켜기' = 'cbt_on'; '기록끄기' = 'cbt_off' }[$명령] }
 if ($명령 -eq '열기') {
   if (-not $회차) { throw "열기에는 -회차 가 필요합니다(예: -회차 9회차)." }
   $body.round = $회차
@@ -169,4 +186,5 @@ if ($명령 -eq '열기') {
 }
 $r = Invoke-Auto $body
 $sch = if ($r.cfg.schedule -eq 'off') { '꺼짐' } else { '켜짐' }
-Write-Output ("회차 {0} / 상태 {1} / 제한 {2}분 / 이 회차 제출 {3}건 / 자동 시간표 {4}" -f $r.cfg.round, $r.cfg.state, $r.cfg.minutes, $r.count, $sch)
+$cbt = if ($r.cfg.cbt -eq 'off') { '꺼짐' } elseif ($r.cfg.cbt) { '켜짐' } else { '(옛 판)' }
+Write-Output ("기록용 CBT {5} / 회차 {0} / 상태 {1} / 제한 {2}분 / 이 회차 제출 {3}건 / 자동 시간표 {4}" -f $r.cfg.round, $r.cfg.state, $r.cfg.minutes, $r.count, $sch, $cbt)

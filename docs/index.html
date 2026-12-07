@@ -162,6 +162,10 @@ main{max-width:640px;margin:0 auto;padding:12px 16px calc(120px + env(safe-area-
 .home-go{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:16px;padding:18px 16px;cursor:pointer;margin-bottom:10px}
 .home-go b{display:block;font-size:19px}
 .home-go small{color:var(--sub);font-size:14px}
+.home-foot{margin-top:26px;text-align:center}
+.home-foot .link{font-size:13px;color:var(--sub)}
+.home .home-foot p{font-size:12px;color:var(--sub);margin:6px 0 0}
+.home-go[hidden]{display:none}
 .ebar{max-width:608px;margin:0 auto;display:flex;align-items:center;gap:10px;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:8px 8px 8px 14px;min-height:52px}
 .ebar .tm{font-size:20px;font-weight:800;min-width:72px}
 .ebar .tm.low{color:var(--no)}
@@ -768,6 +772,8 @@ function startExam(){
         `<h2>시험 정보를 불러오지 못했습니다</h2><p class="muted">인터넷 연결을 확인하고 다시 시도하십시오.</p>`);
       setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"다시 시도",f:startExam}]);return}
     CFG={round:String(c.round||""),open:!!c.open,minutes:Math.max(1,Number(c.minutes)||30)};
+    if(!demo)lsSet(K_CBT,c.cbt==="off"?"off":"on");
+    if(c.cbt==="off"&&!demo&&!live)return cbtOffScreen();   // 기록용 CBT를 껐으면 새로 시작하지 않는다(이미 푸는 중인 시험은 이어서 제출)
     if(live&&live.round!==CFG.round)return resume(live);
     const rec=EX.recs.find(r=>!r.free&&r.round===CFG.round);
     if(rec&&rec.done)return showReview(rec);
@@ -802,6 +808,7 @@ function bindMkFind(){
     lsSet(K_NAME,name);ecard("못 본 회차를 찾는 중…");const my=NAV;
     tfetch(SHEET_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({kind:"missing",name,ver:VER})},20000)
       .catch(()=>null).then(j=>{if(my!==NAV)return;
+        if(j&&j.error==="cbtoff"){lsSet(K_CBT,"off");return cbtOffScreen()}
         if(!j||!j.ok||!Array.isArray(j.rounds)){
           ecard(`<h2>못 본 회차를 확인하지 못했습니다</h2><p class="muted">인터넷 연결을 확인하고 다시 시도하십시오.</p>`);
           setAct([{t:"돌아가기",g:1,f:startExam}]);return}
@@ -1080,7 +1087,7 @@ function adminCall(action,extra){
   const body=Object.assign({kind:"admin",pw:tpwGet(),action},extra||{});
   return tfetch(SHEET_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body)})
     .catch(()=>({ok:false,error:"net"}))}
-const ADMIN_ERR={pw:"비밀번호가 틀렸습니다.",locked:"비밀번호를 여러 번 틀려 10분 동안 막혔습니다. 잠시 뒤 다시 시도하십시오.",nopw:"시트 스크립트에 비밀번호가 아직 저장되지 않았습니다. 시트 스크립트 편집기에서 '설정하기'를 실행하십시오.",demo:"'연습'은 연습 화면용 이름이라 회차 이름으로 쓸 수 없습니다. 다른 이름을 적으십시오.",
+const ADMIN_ERR={cbtoff:"기록용 CBT가 꺼져 있습니다. 먼저 '기록용 CBT 켜기'를 누르십시오.",pw:"비밀번호가 틀렸습니다.",locked:"비밀번호를 여러 번 틀려 10분 동안 막혔습니다. 잠시 뒤 다시 시도하십시오.",nopw:"시트 스크립트에 비밀번호가 아직 저장되지 않았습니다. 시트 스크립트 편집기에서 '설정하기'를 실행하십시오.",demo:"'연습'은 연습 화면용 이름이라 회차 이름으로 쓸 수 없습니다. 다른 이름을 적으십시오.",
   round:"회차를 적으십시오(예: 8회차).",none:"시험 서버가 연결되지 않았습니다.",net:"서버에 연결하지 못했습니다. 인터넷을 확인하십시오."};
 function teacher(){
   clearAuto();clearInterval(timer);E=null;$("hdr").innerHTML="";
@@ -1098,11 +1105,13 @@ function teacherView(r){
     if(r&&(r.error==="pw"||r.error==="locked"||r.error==="nopw"))return teacherLogin(ADMIN_ERR[r.error]);
     ecard(`<h2>교사용 화면</h2><p>${esc(ADMIN_ERR[r&&r.error]||"오류가 났습니다.")}</p>`);
     setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}},{t:"다시 시도",f:teacher}]);return}
-  const c=r.cfg||{},open=c.state==="열림";TV.round=r.round||"";
+  const c=r.cfg||{},cbtOff=c.cbt==="off",open=!cbtOff&&c.state==="열림";TV.round=r.round||"";
+  if(c.cbt)lsSet(K_CBT,cbtOff?"off":"on");
   const rows=r.rows||[],first=rows.filter(x=>/첫 응시/.test(x.status));
   const opts=[...new Set([c.round,...(r.rounds||[])].filter(Boolean))];
   const fmt=s=>{const d=new Date(s);return isNaN(d)?esc(s):`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`};
   ecard(`<h2>교사용 화면</h2>
+    <div class="notice"><b>기록용 CBT: ${cbtOff?"꺼짐":"켜짐"}</b>${cbtOff?" · 학생 첫 화면에 '시험(CBT)'이 보이지 않고, 자동 시간표와 밀린 회차 보충도 멈춥니다.":""}</div>
     <div class="notice"><b>지금 상태: ${open?"열림":"닫힘"}</b> · 회차 ${esc(c.round||"(없음)")} · 제한 시간 ${esc(c.minutes||30)}분</div>
     <div class="field"><label for="tround">회차(기록표 회차 이름과 똑같이)</label><input id="tround" maxlength="20" autocomplete="off" value="${esc(c.round||"")}" placeholder="예: 8회차"></div>
     <div class="field"><label for="tmin">제한 시간(분)</label><input id="tmin" type="number" min="1" max="180" inputmode="numeric" value="${esc(c.minutes||30)}"></div>
@@ -1120,9 +1129,12 @@ function teacherView(r){
   // 내려받는 순간의 점수(학생이 그 사이 고친 점수 포함)를 쓰도록 현황을 다시 읽어 만든다
   if(first.length)acts.push({t:"기록표용 CSV",g:1,f:()=>{const round=TV.round;adminCall("status",{round}).then(x=>{
     if(x&&x.ok)downloadCsv(round,(x.rows||[]).filter(y=>/첫 응시/.test(y.status)));else alert(ADMIN_ERR[x&&x.error]||"현황을 다시 읽지 못했습니다.")})}});
-  acts.push(open?{t:"시험 닫기",f:()=>busy(adminCall("close",{round:TV.round}))}
-    :{t:"시험 열기",f:()=>{const round=$("tround").value.trim(),minutes=+$("tmin").value||30;if(!round){$("tround").focus();return}
-      TV.round=round;busy(adminCall("open",{round,minutes}))}});
+  if(cbtOff)acts.push({t:"기록용 CBT 켜기",f:()=>busy(adminCall("cbt_on",{round:TV.round}))});
+  else{
+    acts.push({t:"기록용 CBT 끄기",g:1,f:()=>{if(confirm("기록용 CBT를 끕니다. 열린 시험은 닫히고 자동 시간표도 멈춥니다. 끌까요?"))busy(adminCall("cbt_off",{round:TV.round}))}});
+    acts.push(open?{t:"시험 닫기",f:()=>busy(adminCall("close",{round:TV.round}))}
+      :{t:"시험 열기",f:()=>{const round=$("tround").value.trim(),minutes=+$("tmin").value||30;if(!round){$("tround").focus();return}
+        TV.round=round;busy(adminCall("open",{round,minutes}))}})}
   setAct(acts)}
 function downloadCsv(round,first){
   const q=s=>/[",\n]/.test(s)?`"${String(s).replace(/"/g,'""')}"`:String(s);
@@ -1142,8 +1154,16 @@ function home(){
     <button class="home-go" id="goCalc"><b>계산 문제 모음</b><small>기출 계산 문제를 바탕으로 만든 100문제를 풉니다. 답은 숫자와 단위를 함께 씁니다.</small></button>
     <button class="home-go" id="goExam"><b>시험(CBT)</b><small>선생님이 연 모의고사를 봅니다. 크롬에서만 볼 수 있습니다.</small></button>
     <button class="home-go" id="goFree"><b>상시 CBT</b><small>언제든 혼자 보는 자습용 모의고사입니다. 점수는 선생님께 보내지 않습니다.</small></button>
-    <button class="home-go" id="goBoard"><b>점수표</b><small>CBT 회차별 점수를 이름으로 찾아봅니다.</small></button>${[K_EXAM,K_FREE].some(k=>((lsGet(k)||{}).recs||[]).some(r=>r&&r.done))?`<button class="home-go" id="goRes"><b>내 시험 결과</b><small>이 기기에서 제출한 시험의 점수, 정답, 해설을 다시 봅니다.</small></button>`:""}</div>`;
-  $("goLearn").onclick=()=>{location.hash="learn"};$("goShort").onclick=()=>{location.hash="short"};$("goUnit").onclick=()=>{location.hash="unit"};$("goCalc").onclick=()=>{location.hash="calc"};$("goExam").onclick=()=>{location.hash="exam"};$("goFree").onclick=()=>{location.hash="exam-free"};$("goBoard").onclick=()=>{location.hash="scores"};if($("goRes"))$("goRes").onclick=()=>{location.hash="exam-results"}}
+    <button class="home-go" id="goBoard"><b>점수표</b><small>CBT 회차별 점수를 이름으로 찾아봅니다.</small></button>${[K_EXAM,K_FREE].some(k=>((lsGet(k)||{}).recs||[]).some(r=>r&&r.done))?`<button class="home-go" id="goRes"><b>내 시험 결과</b><small>이 기기에서 제출한 시험의 점수, 정답, 해설을 다시 봅니다.</small></button>`:""}
+    <div class="home-foot"><button class="link" id="goTeacher">교사용</button><p>© 2026 삼일공업고등학교 이우재</p></div></div>`;
+  $("goLearn").onclick=()=>{location.hash="learn"};$("goShort").onclick=()=>{location.hash="short"};$("goUnit").onclick=()=>{location.hash="unit"};$("goCalc").onclick=()=>{location.hash="calc"};$("goExam").onclick=()=>{location.hash="exam"};$("goFree").onclick=()=>{location.hash="exam-free"};$("goBoard").onclick=()=>{location.hash="scores"};if($("goRes"))$("goRes").onclick=()=>{location.hash="exam-results"};$("goTeacher").onclick=()=>{location.hash="teacher"};
+  // 기록용 CBT가 꺼져 있으면 '시험(CBT)' 단추를 숨긴다(지난번에 받은 상태로 먼저 그리고, 새 상태를 받으면 고친다)
+  cbtVis();if(SHEET_URL){const my=NAV;tfetch(SHEET_URL+"?action=config",{cache:"no-store"},20000).then(c=>{if(c&&c.ok){lsSet(K_CBT,c.cbt==="off"?"off":"on");if(my===NAV)cbtVis()}},()=>{})}}
+const K_CBT="gwp_cbt";
+function cbtVis(){const b=$("goExam");if(b)b.hidden=lsGet(K_CBT)==="off"}
+function cbtOffScreen(){
+  ecard(`<h2>지금은 기록용 시험(CBT)을 운영하지 않습니다</h2><p class="muted">자습은 처음 화면의 '상시 CBT'로 봅니다. 지난 점수는 '점수표'에서 볼 수 있습니다.</p>`+pastHtml(r=>!r.free));
+  setAct([{t:"처음 화면",g:1,f:()=>{location.hash=""}}]);bindPast()}
 /* 점수표(#scores): 학교 PC가 시트에 올린 통합 점수표를 받아 그대로 보여 준다.
    점수표는 공개 저장소에 두지 않는다(학생 이름이 들어 있음). 선생님 결정(2026-11-29)으로 반 코드 입력 없이 누구나 본다.
    시트는 코드를 요구하므로 고정 코드를 앱이 대신 보낸다(tools/시험_열고닫기.ps1 반코드 -코드 와 같은 값) */

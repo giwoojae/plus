@@ -6,7 +6,7 @@ r"""데이터 검사 규칙 (SPEC_1124 Testing Decisions 1). check_plus.py가 �
 """
 import re
 
-ORIGINS = ("교재", "실전모의", "교재이론")
+ORIGINS = ("교재", "실전모의", "교재이론", "기출 복원")
 
 # 학생 화면에 보이는 필드: 지문, 보기, 연결형 양쪽, 정답 글, 인정 답안, 해설 전체
 VISIBLE = ("stem", "choices", "left", "right", "ansText", "accept", "ex", "exChoice")
@@ -48,7 +48,7 @@ def textbook_errors(q):
     basis = str((q.get("ex") or {}).get("근거") or "").strip()
     if not basis:
         out.append("해설 근거 없음")
-    elif "NCS 자료집" not in basis:
+    elif q.get("origin") != "기출 복원" and "NCS 자료집" not in basis:  # 기출 복원(학생 기억, 2026-12-07)은 NCS 근거가 아니다
         out.append("근거 출처 'NCS 자료집' 없음")
     if q.get("origin") == "교재" and not re.match(r"^tb\|\d+-\d+$", str(q.get("id"))):
         out.append("id에 교재 회차-번호 없음(tb|회차-번호)")
