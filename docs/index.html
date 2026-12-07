@@ -7,6 +7,15 @@
 <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#151412" media="(prefers-color-scheme: dark)">
 <title>기우제반 플러스</title>
+<script>
+/* 옛 주소(개인 계정 github.io)에서 옮겨 온 기기 기록 받기(2026-12-07 주소 이전). 옛 주소 안내 페이지가 #mv=<base64url JSON>&r=<원래 경로>로 보낸다.
+   처음 한 번만 받는다(gwp_migrated). 이 기기에 없는 키는 넣고, 있는 키는 옛 기록이 더 길 때만 바꾼다. 교사 비밀번호(gwp_tpw)·CBT 상태(gwp_cbt)는 받지 않는다. */
+(function(){var h=location.hash;if(h.indexOf("#mv=")!==0)return;var p=new URLSearchParams(h.slice(1)),r=p.get("r")||"";
+try{if(!localStorage.getItem("gwp_migrated")){var bin=atob((p.get("mv")||"").replace(/-/g,"+").replace(/_/g,"/")),u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+var d=JSON.parse(new TextDecoder().decode(u));for(var k in d){if(/^gwp_/.test(k)&&k!=="gwp_tpw"&&k!=="gwp_cbt"&&k!=="gwp_migrated"&&typeof d[k]==="string"){var cur=localStorage.getItem(k);if(cur===null||d[k].length>cur.length)localStorage.setItem(k,d[k])}}
+localStorage.setItem("gwp_migrated",new Date().toISOString())}}catch(e){}
+history.replaceState(null,"",location.pathname+(/^#[a-z0-9-]+$/i.test(r)?r:""))})();
+</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
 :root{
