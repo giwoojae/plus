@@ -169,6 +169,19 @@ def main():
             continue
         q["multi"] = {"need": m["need"], "groups": m["groups"]}
         q["accept"] = [a for g in m["groups"] for a in g]
+    # 학생 신고로 더 인정하는 답(src/accept_add.json, 2026-12-07~): {문항 id: [인정 답, ...]}. 단답형만, 여러 답 문항은 multi_answer.json에서 고친다
+    aap = os.path.join(P, "src", "accept_add.json")
+    aa = json.load(open(aap, encoding="utf-8")) if os.path.exists(aap) else {}
+    aa.pop("_설명", None)
+    for qid, adds in aa.items():
+        q = byid.get(qid)
+        if q is None or q.get("t") != "단답형" or q.get("multi"):
+            errs.append(f"accept_add.json: 단답형(여러 답 아님)이 아님 {qid}")
+            continue
+        acc = list(q.get("accept") or [])
+        if not acc and q.get("ansText"):
+            acc = [q["ansText"]]
+        q["accept"] = acc + [a for a in adds if a not in acc]
     # 기존 진위형의 정답 글 '① O'·'② X'는 원래 앱 단추 번호다. 플러스는 O·X 단추뿐이라 'O'·'X'로 맞춘다.
     for q in qs:
         if q.get("t") == "진위형" and q.get("ans") in ("O", "X"):

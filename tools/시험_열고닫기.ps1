@@ -8,6 +8,7 @@
   .\시험_열고닫기.ps1 자동켜기 / 자동끄기   자동 시간표(평일 8~21시, 주말 10~21시 매시 정각)
   .\시험_열고닫기.ps1 기록켜기 / 기록끄기   기록용 CBT 전체(끄면 시험 닫힘·자동 시간표 멈춤·앱의 '시험(CBT)' 숨김·보충 막음)
   .\시험_열고닫기.ps1 신고              학생 신고 탭을 work\신고\신고_<날짜>.json 으로 받는다(이름 없음)
+  .\시험_열고닫기.ps1 신고표시 -파일 <json>   [{row, text}]대로 신고 탭 처리 칸에 결과를 적는다
   .\시험_열고닫기.ps1 점수표          닫힌 회차 결과를 학생명단\CBT점수표_만들기.py 로 넣어 CBT_<회차>.html 을 만든다
                                      (바뀐 회차만, 작업 스케줄러가 10분마다 돌림. 기록은 학생명단\CBT_자동점수표.log)
   .\시험_열고닫기.ps1 공개점수표      학생명단\통합점수표_만들기.py 로 통합본을 다시 만들어 시트에 올린다(학생은 앱 '점수표'에서 반 코드로 봄)
@@ -20,8 +21,9 @@
 키 값은 화면에 찍지 않는다. 저장소에는 넣지 않는다.
 #>
 param(
-  [Parameter(Position = 0)][ValidateSet('상태', '열기', '닫기', '자동켜기', '자동끄기', '기록켜기', '기록끄기', '신고', '점수표', '공개점수표', '반코드', '키만들기')][string]$명령 = '상태',
+  [Parameter(Position = 0)][ValidateSet('상태', '열기', '닫기', '자동켜기', '자동끄기', '기록켜기', '기록끄기', '신고', '신고표시', '점수표', '공개점수표', '반코드', '키만들기')][string]$명령 = '상태',
   [string]$코드 = '',
+  [string]$파일 = '',
   [string]$회차 = '',
   [int]$분 = 0,
   [switch]$새키
@@ -176,6 +178,24 @@ if ($명령 -eq '신고') {
   $out = Join-Path $dir ('신고_' + (Get-Date -Format 'yyyyMMdd_HHmm') + '.json')
   [IO.File]::WriteAllText($out, (ConvertTo-Json @($r.rows) -Depth 4), $utf8)
   Write-Output ("신고 {0}건을 받았습니다: {1}" -f @($r.rows).Count, $out)
+  return
+}
+if ($명령 -eq '신고표시') {
+  # -파일: [{row, text}] json. 시트 신고 탭의 처리 칸(5열)에 text를 쓴다(한 번에 500줄까지)
+  if (-not $파일 -or -not (Test-Path $파일)) { throw "신고표시에는 -파일(처리 표시 json)이 필요합니다." }
+  $marks = @([IO.File]::ReadAllText($파일, $utf8) | ConvertFrom-Json)
+  $n = 0
+  for ($i = 0; $i -lt $marks.Count; $i += 500) {
+    $part = @($marks[$i..([Math]::Min($i + 499, $marks.Count - 1))] | ForEach-Object { @{ row = $_.row; text = [string]$_.text } })
+    $body = @{ action = 'report_mark'; marks = $part; kind = 'auto'; key = (Read-Key) }
+    $json = $body | ConvertTo-Json -Compress -Depth 4
+    $res = Invoke-WebRequest -Uri $URL -Method Post -Body $utf8.GetBytes($json) -ContentType 'text/plain; charset=utf-8' -UseBasicParsing
+    $ms = New-Object IO.MemoryStream; $res.RawContentStream.CopyTo($ms)
+    $r = $utf8.GetString($ms.ToArray()) | ConvertFrom-Json
+    if (-not $r.ok) { throw ("신고표시 실패: " + [string]$r.error) }
+    $n += [int]$r.marked
+  }
+  Write-Output ("신고 {0}줄에 처리 표시를 했습니다." -f $n)
   return
 }
 $body = @{ action = @{ '상태' = 'status'; '열기' = 'open'; '닫기' = 'close'; '자동켜기' = 'schedule_on'; '자동끄기' = 'schedule_off'; '기록켜기' = 'cbt_on'; '기록끄기' = 'cbt_off' }[$명령] }
