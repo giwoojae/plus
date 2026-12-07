@@ -183,7 +183,7 @@ if ($명령 -eq '신고') {
 if ($명령 -eq '신고표시') {
   # -파일: [{row, text}] json. 시트 신고 탭의 처리 칸(5열)에 text를 쓴다(한 번에 500줄까지)
   if (-not $파일 -or -not (Test-Path $파일)) { throw "신고표시에는 -파일(처리 표시 json)이 필요합니다." }
-  $marks = @([IO.File]::ReadAllText($파일, $utf8) | ConvertFrom-Json)
+  $marks = @(([IO.File]::ReadAllText($파일, $utf8) | ConvertFrom-Json) | ForEach-Object { $_ })  # 5.1은 배열을 한 덩어리로 넘기므로 풀어 준다
   $n = 0
   for ($i = 0; $i -lt $marks.Count; $i += 500) {
     $part = @($marks[$i..([Math]::Min($i + 499, $marks.Count - 1))] | ForEach-Object { @{ row = $_.row; text = [string]$_.text } })
